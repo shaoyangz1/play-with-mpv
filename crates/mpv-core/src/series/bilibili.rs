@@ -13,10 +13,14 @@ const UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/60
 const REFERER: &str = "https://www.bilibili.com/";
 
 pub fn play_headers() -> HashMap<String, String> {
-    HashMap::from([
+    let mut headers = HashMap::from([
         ("User-Agent".into(), UA.into()),
         ("Referer".into(), REFERER.into()),
-    ])
+    ]);
+    if let Some(cookie) = crate::auth::bilibili::load_cookie() {
+        headers.insert("Cookie".into(), cookie);
+    }
+    headers
 }
 
 /// qn 值 → 显示名。
@@ -364,9 +368,7 @@ pub async fn parse_impl(
     let play: serde_json::Value = serde_json::from_slice(&raw2).context("playurl 接口非 JSON")?;
 
     if play["code"].as_i64() == Some(-10403) {
-        anyhow::bail!(
-            "该内容需要大会员/地区限制；请先用 `uv run cli --login bilibili` 登录会员账号"
-        );
+        anyhow::bail!("该内容需要大会员/地区权限；请先在桌面客户端中导入 B 站登录 Cookie");
     }
 
     let res = &play["result"];

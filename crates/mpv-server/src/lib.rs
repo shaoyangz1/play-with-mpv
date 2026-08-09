@@ -34,6 +34,18 @@ pub struct AppState {
     pub active: Mutex<u32>,
 }
 
+struct ActiveStreamGuard {
+    state: Arc<AppState>,
+}
+
+impl Drop for ActiveStreamGuard {
+    fn drop(&mut self) {
+        *self.state.last_active.lock().unwrap() = Instant::now();
+        let mut active = self.state.active.lock().unwrap();
+        *active = active.saturating_sub(1);
+    }
+}
+
 /// 解析请求中的 room / quality（对应 Python 的 parse_request）。
 pub fn parse_query(
     params: &HashMap<String, String>,
@@ -51,7 +63,10 @@ fn parse_query_with_path(
         .get("room")
         .filter(|room| !room.is_empty())
         .cloned()
-        .or_else(|| room_from_path(path?, state));
+        .or_else(|| match path {
+            Some(path) => room_from_path(path, state),
+            None => (!state.default_room.is_empty()).then(|| state.default_room.clone()),
+        });
     let quality = params
         .get("quality")
         .filter(|quality| !quality.is_empty())
@@ -132,19 +147,18 @@ async fn stream_flv_inner(
     let client = reqwest::Client::new();
     let result = platforms::parse(&client, &room).await;
 
-    {
-        let mut active = state.active.lock().unwrap();
-        *active = active.saturating_sub(1);
-    }
-
     match result {
         Ok(info) => {
             if !info.living {
+                let mut active = state.active.lock().unwrap();
+                *active = active.saturating_sub(1);
                 return (StatusCode::SERVICE_UNAVAILABLE, "未开播").into_response();
             }
             let (_, stream) = match pick(&info.streams, quality.as_deref()) {
                 Some(s) => s,
                 None => {
+                    let mut active = state.active.lock().unwrap();
+                    *active = active.saturating_sub(1);
                     return (StatusCode::SERVICE_UNAVAILABLE, "未取到可播放的 flv 流")
                         .into_response();
                 }
@@ -154,8 +168,20 @@ async fn stream_flv_inner(
             let urls: Vec<String> = std::iter::once(stream.url.clone())
                 .chain(stream.backups.clone())
                 .collect();
-            let body =
-                axum::body::Body::from_stream(flv::relay_stream(room, urls, headers, quality));
+            let stream = flv::relay_stream(room, urls, headers, quality);
+            let state_for_stream = state.clone();
+            let body = axum::body::Body::from_stream(async_stream::stream! {
+                let _guard = ActiveStreamGuard {
+                    state: state_for_stream.clone(),
+                };
+                futures::pin_mut!(stream);
+                while let Some(chunk) = futures::StreamExt::next(&mut stream).await {
+                    if chunk.is_ok() {
+                        *state_for_stream.last_active.lock().unwrap() = Instant::now();
+                    }
+                    yield chunk;
+                }
+            });
 
             Response::builder()
                 .header("Content-Type", "video/x-flv")
@@ -163,7 +189,11 @@ async fn stream_flv_inner(
                 .body(body)
                 .unwrap()
         }
-        Err(e) => (StatusCode::SERVICE_UNAVAILABLE, format!("{e}")).into_response(),
+        Err(e) => {
+            let mut active = state.active.lock().unwrap();
+            *active = active.saturating_sub(1);
+            (StatusCode::SERVICE_UNAVAILABLE, format!("{e}")).into_response()
+        }
     }
 }
 
@@ -281,6 +311,15 @@ mod tests {
                 Some("https://example.com/query".to_string()),
                 Some("720P".to_string())
             )
+        );
+    }
+
+    #[test]
+    fn bare_live_path_uses_bound_default_room() {
+        let state = state("https://www.huya.com/890001", None);
+        assert_eq!(
+            parse_query(&HashMap::new(), &state),
+            (Some("https://www.huya.com/890001".to_string()), None)
         );
     }
 

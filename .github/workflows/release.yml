@@ -1,0 +1,50 @@
+name: Release Windows client
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+
+      - name: Test workspace
+        run: cargo test --workspace
+
+      - name: Build NSIS installer
+        working-directory: crates/mpv-tauri
+        run: cargo tauri build --bundles nsis
+
+      - name: Publish release assets
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            target/release/mpv-tauri.exe
+            target/release/bundle/nsis/*-setup.exe
+
+      - name: Upload workflow artifacts
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: mpv-tauri-windows
+          path: |
+            target/release/mpv-tauri.exe
+            target/release/bundle/nsis/*-setup.exe

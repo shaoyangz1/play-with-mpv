@@ -63,6 +63,11 @@ fn api_headers() -> HashMap<String, String> {
     ])
 }
 
+/// 返回当前是否存在本地登录 cookie。
+pub fn has_cookie() -> bool {
+    load_cookie().is_some()
+}
+
 // ---- Cookie 文件读写 ----
 
 /// 读取本地 cookie 文件内容（SESSDATA=xxx; bili_jct=xxx; ...），不存在返回 None。

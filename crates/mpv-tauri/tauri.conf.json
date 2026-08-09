@@ -25,23 +25,21 @@
     }
   },
   "bundle": {
-    "icon": []
-  },
-  "plugins": {
-    "shell": {
-      "open": true,
-      "scope": [
-        {
-          "name": "mpv",
-          "cmd": "mpv",
-          "args": true
-        },
-        {
-          "name": "iina",
-          "cmd": "open",
-          "args": true
-        }
-      ]
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/icon.ico"],
+    "publisher": "Play with MPV",
+    "shortDescription": "使用 mpv 播放直播与 B 站番剧",
+    "longDescription": "支持虎牙、抖音、斗鱼、哔哩哔哩直播和 B 站番剧播放。",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false
+      }
     }
   }
 }

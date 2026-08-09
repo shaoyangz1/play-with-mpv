@@ -56,6 +56,16 @@ pub fn save(items: &[WatchEntry]) -> io::Result<()> {
     fs::rename(temp, path)
 }
 
+/// 从追剧清单删除指定地址。
+pub fn remove(url: &str) -> io::Result<()> {
+    let _guard = watchlist_lock()
+        .lock()
+        .map_err(|_| io::Error::other("追剧清单锁已损坏"))?;
+    let mut items = load()?;
+    items.retain(|item| item.url != url);
+    save(&items)
+}
+
 /// 添加一部番剧到追剧清单。
 pub fn add(url: &str, nick: &str, total: usize) -> io::Result<()> {
     let _guard = watchlist_lock()

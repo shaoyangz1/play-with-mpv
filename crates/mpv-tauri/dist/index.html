@@ -29,11 +29,31 @@
     .watch-item .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .watch-item .url { color: #8b949e; font-size: .75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .small { padding: 4px 8px; background: transparent; color: #58a6ff; font-size: .8rem; }
+    .login-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 16px; padding: 9px 12px; border: 1px solid #30363d; border-radius: 6px; color: #8b949e; font-size: .82rem; }
+    .login-bar.logged-in { border-color: #238636; color: #3fb950; }
+    .cookie-input { display: none; margin-bottom: 12px; }
+    .cookie-input textarea { width: 100%; min-height: 82px; padding: 10px; resize: vertical; border: 1px solid #30363d; border-radius: 6px; background: #161b22; color: #c9d1d9; }
+    .cookie-input .actions { margin-top: 8px; }
   </style>
 </head>
 <body>
   <main class="app">
     <h1>▶️ Play with MPV</h1>
+    <div id="login-bar" class="login-bar">
+      <span id="login-status">B 站：检查登录状态…</span>
+      <div class="actions">
+        <button id="mpv-install" class="small" type="button" style="display:none">安装 mpv</button>
+        <button id="mpv-check" class="small" type="button">检测 mpv</button>
+        <button id="login-toggle" class="small" type="button">导入 Cookie</button>
+      </div>
+    </div>
+    <div id="cookie-input" class="cookie-input">
+      <textarea id="cookie-value" aria-label="B 站 Cookie" placeholder="粘贴 SESSDATA=...; bili_jct=...; DedeUserID=..."></textarea>
+      <div class="actions">
+        <button id="cookie-save" type="button">保存登录凭据</button>
+        <button id="cookie-cancel" class="small" type="button">取消</button>
+      </div>
+    </div>
     <div class="input-group">
       <input id="url-input" type="url" placeholder="输入直播/番剧地址…" autofocus>
       <button id="parse-btn" class="play" type="button">解析</button>
@@ -118,7 +138,16 @@
           document.getElementById('url-input').value = url;
           parseUrl();
         });
-        row.append(label, button);
+        const remove = document.createElement('button');
+        remove.className = 'small stop';
+        remove.type = 'button';
+        remove.textContent = '删除';
+        remove.addEventListener('click', () => {
+          history = history.filter(item => item !== url);
+          localStorage.setItem('mpv-tauri-history', JSON.stringify(history));
+          renderHistory();
+        });
+        row.append(label, button, remove);
         list.append(row);
       });
     }
@@ -184,7 +213,7 @@
         const info = await invoke('parse_series_episode', { url: currentUrl, episode });
         const stream = info.streams.reduce((best, item) => !best || item.quality > best.quality ? item : best, null);
         if (!stream || !stream.url) throw new Error('未取到可播放的流');
-        await invoke('open_player', { url: stream.url, title: info.title || info.nick || currentUrl, audio: stream.audio || null, headers: info.headers || null, reconnect: false });
+        await invoke('open_player', { url: stream.url, title: info.title || info.nick || currentUrl, audio: stream.audio || null, headers: null, reconnect: false });
         showStatus(`正在播放：${info.title || info.nick || episode}`, 'live');
       } catch (error) { showStatus(`播放失败: ${String(error)}`, 'error'); }
     }
@@ -226,17 +255,105 @@
           document.getElementById('url-input').value = item.url;
           parseUrl();
         });
-        row.append(text, button);
+        const remove = document.createElement('button');
+        remove.className = 'small stop';
+        remove.type = 'button';
+        remove.textContent = '删除';
+        remove.addEventListener('click', async () => {
+          if (!window.confirm(`从追剧清单删除“${item.nick}”？`)) return;
+          try {
+            await invoke('watchlist_remove', { url: item.url });
+            await renderWatchlist();
+            showStatus('已从追剧清单删除', 'live');
+          } catch (error) { showStatus(`删除失败: ${String(error)}`, 'error'); }
+        });
+        row.append(text, button, remove);
         list.append(row);
       });
     }
 
+    function setLoginStatus(loggedIn) {
+      const bar = document.getElementById('login-bar');
+      document.getElementById('login-status').textContent = loggedIn ? 'B 站：已配置登录 Cookie' : 'B 站：未配置登录 Cookie';
+      document.getElementById('login-toggle').textContent = loggedIn ? '更新 Cookie' : '导入 Cookie';
+      bar.classList.toggle('logged-in', loggedIn);
+    }
+
+    async function refreshLoginStatus() {
+      if (!invoke) return;
+      try { setLoginStatus(await invoke('bilibili_login_status')); }
+      catch (error) { setLoginStatus(false); showStatus(`登录状态读取失败: ${String(error)}`, 'error'); }
+    }
+
+    async function saveCookie() {
+      const value = document.getElementById('cookie-value').value.trim();
+      if (!value) return showStatus('请粘贴 B 站 Cookie', 'error');
+      try {
+        await invoke('bilibili_import_cookie', { cookie: value });
+        document.getElementById('cookie-value').value = '';
+        document.getElementById('cookie-input').style.display = 'none';
+        setLoginStatus(true);
+        showStatus('B 站登录 Cookie 已保存', 'live');
+      } catch (error) { showStatus(`Cookie 保存失败: ${String(error)}`, 'error'); }
+    }
+
+    async function checkMpv() {
+      const button = document.getElementById('mpv-check');
+      button.disabled = true;
+      button.textContent = '检测中…';
+      try {
+        const result = await invoke('mpv_status');
+        if (result.found) {
+          document.getElementById('mpv-install').style.display = 'none';
+          showStatus(`mpv 可用：${result.version || '版本未知'} · ${result.path}`, 'live');
+        } else {
+          const install = document.getElementById('mpv-install');
+          install.style.display = 'inline-block';
+          install.dataset.scoopFound = result.scoop_found ? 'true' : 'false';
+          showStatus(result.scoop_found ? '未找到 mpv，可以使用 Scoop 一键安装' : '未找到 mpv 和 Scoop，可以先安装 Scoop 再安装 mpv', 'error');
+        }
+      } catch (error) { showStatus(`mpv 检测失败: ${String(error)}`, 'error'); }
+      finally { button.disabled = false; button.textContent = '检测 mpv'; }
+    }
+
+    async function installMpv() {
+      const button = document.getElementById('mpv-install');
+      const withScoop = button.dataset.scoopFound === 'true';
+      const message = withScoop
+        ? '将通过 Scoop 下载并安装 mpv，是否继续？'
+        : '未检测到 Scoop。将从 get.scoop.sh 安装 Scoop，然后下载并安装 mpv，是否继续？';
+      if (!window.confirm(message)) return;
+      button.disabled = true;
+      button.textContent = withScoop ? '正在安装 mpv…' : '正在安装 Scoop 和 mpv…';
+      showStatus('安装过程中请保持网络连接，不要关闭客户端…', 'loading');
+      try {
+        await invoke('install_mpv');
+        showStatus('mpv 安装成功，正在重新检测…', 'live');
+        await checkMpv();
+      } catch (error) {
+        showStatus(`mpv 安装失败: ${String(error)}`, 'error');
+      } finally {
+        button.disabled = false;
+        button.textContent = '安装 mpv';
+      }
+    }
+
+    document.getElementById('mpv-install').addEventListener('click', installMpv);
+    document.getElementById('mpv-check').addEventListener('click', checkMpv);
+    document.getElementById('login-toggle').addEventListener('click', () => {
+      const panel = document.getElementById('cookie-input');
+      panel.style.display = panel.style.display === 'block' ? 'none' : 'block';
+    });
+    document.getElementById('cookie-save').addEventListener('click', saveCookie);
+    document.getElementById('cookie-cancel').addEventListener('click', () => { document.getElementById('cookie-input').style.display = 'none'; });
     document.getElementById('parse-btn').addEventListener('click', parseUrl);
     document.getElementById('live-play').addEventListener('click', startLive);
     document.getElementById('live-stop').addEventListener('click', stopLive);
     document.getElementById('series-play').addEventListener('click', startSeries);
     document.getElementById('watch-add').addEventListener('click', addWatchlist);
     document.getElementById('url-input').addEventListener('keydown', event => { if (event.key === 'Enter') parseUrl(); });
+
+    refreshLoginStatus();
     renderHistory();
     renderWatchlist().catch(error => showStatus(`追剧清单读取失败: ${String(error)}`, 'error'));
   </script>

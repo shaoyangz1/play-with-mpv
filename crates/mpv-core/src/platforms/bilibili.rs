@@ -15,18 +15,26 @@ const REFERER: &str = "https://live.bilibili.com/";
 pub struct BilibiliLive;
 
 fn api_headers() -> HashMap<String, String> {
-    HashMap::from([
+    let mut headers = HashMap::from([
         ("User-Agent".into(), UA.into()),
         ("Origin".into(), "https://live.bilibili.com".into()),
         ("Referer".into(), REFERER.into()),
-    ])
+    ]);
+    if let Some(cookie) = crate::auth::bilibili::load_cookie() {
+        headers.insert("Cookie".into(), cookie);
+    }
+    headers
 }
 
 fn play_headers_map() -> HashMap<String, String> {
-    HashMap::from([
+    let mut headers = HashMap::from([
         ("User-Agent".into(), UA.into()),
         ("Referer".into(), REFERER.into()),
-    ])
+    ]);
+    if let Some(cookie) = crate::auth::bilibili::load_cookie() {
+        headers.insert("Cookie".into(), cookie);
+    }
+    headers
 }
 
 /// qn 码率值 → 显示名。

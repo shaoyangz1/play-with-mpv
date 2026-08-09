@@ -7,9 +7,6 @@
   ],
   "permissions": [
     "core:default",
-    "shell:allow-open",
-    "shell:allow-execute",
-    "shell:default",
     "dialog:default"
   ]
 }

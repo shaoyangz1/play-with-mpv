@@ -107,13 +107,14 @@ pub async fn open_player(
     url: String,
     title: String,
     audio: Option<String>,
-    headers: Option<HashMap<String, String>>,
+    _headers: Option<HashMap<String, String>>,
     reconnect: bool,
 ) -> Result<(), String> {
     use std::process::Command;
 
+    let headers = mpv_core::series::play_headers(&url);
     let iina_url =
-        mpv_core::common::iina_url(&title, &url, headers.as_ref(), audio.as_deref(), reconnect);
+        mpv_core::common::iina_url(&title, &url, Some(&headers), audio.as_deref(), reconnect);
     Command::new("open")
         .args(["-a", "IINA", &iina_url])
         .spawn()
@@ -122,12 +123,167 @@ pub async fn open_player(
 }
 
 #[cfg(not(target_os = "macos"))]
+fn find_mpv() -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+
+    if let Ok(output) = std::process::Command::new("where.exe")
+        .arg("mpv.exe")
+        .output()
+    {
+        if output.status.success() {
+            if let Some(path) = String::from_utf8_lossy(&output.stdout).lines().next() {
+                let path = PathBuf::from(path.trim());
+                if path.is_file() {
+                    return Some(path);
+                }
+            }
+        }
+    }
+
+    if let Ok(user_profile) = std::env::var("USERPROFILE") {
+        let path = PathBuf::from(user_profile)
+            .join("scoop")
+            .join("apps")
+            .join("mpv")
+            .join("current")
+            .join("mpv.exe");
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn find_scoop() -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+
+    if let Ok(output) = std::process::Command::new("where.exe")
+        .arg("scoop.cmd")
+        .output()
+    {
+        if output.status.success() {
+            if let Some(path) = String::from_utf8_lossy(&output.stdout).lines().next() {
+                let path = PathBuf::from(path.trim());
+                if path.is_file() {
+                    return Some(path);
+                }
+            }
+        }
+    }
+    std::env::var("USERPROFILE").ok().and_then(|profile| {
+        let path = PathBuf::from(profile)
+            .join("scoop")
+            .join("shims")
+            .join("scoop.cmd");
+        path.is_file().then_some(path)
+    })
+}
+
+#[derive(Debug, Serialize)]
+pub struct PlayerStatus {
+    pub found: bool,
+    pub path: Option<String>,
+    pub version: Option<String>,
+    pub scoop_found: bool,
+}
+
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+pub fn mpv_status() -> Result<PlayerStatus, String> {
+    let Some(path) = find_mpv() else {
+        return Ok(PlayerStatus {
+            found: false,
+            path: None,
+            version: None,
+            scoop_found: find_scoop().is_some(),
+        });
+    };
+    let output = std::process::Command::new(&path)
+        .arg("--version")
+        .output()
+        .map_err(|e| format!("无法执行 mpv（{}）: {e}", path.display()))?;
+    if !output.status.success() {
+        return Err(format!("mpv 检测失败: {}", output.status));
+    }
+    let version = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .next()
+        .map(str::to_string);
+    Ok(PlayerStatus {
+        found: true,
+        path: Some(path.display().to_string()),
+        version,
+        scoop_found: find_scoop().is_some(),
+    })
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub fn mpv_status() -> Result<PlayerStatus, String> {
+    Ok(PlayerStatus {
+        found: true,
+        path: Some("IINA".into()),
+        version: Some("macOS 默认播放器".into()),
+        scoop_found: false,
+    })
+}
+
+#[cfg(target_os = "windows")]
+#[tauri::command]
+pub async fn install_mpv() -> Result<(), String> {
+    let script = if let Some(scoop) = find_scoop() {
+        format!(
+            "& '{}' install mpv",
+            scoop.display().to_string().replace('\'', "''")
+        )
+    } else {
+        "Invoke-RestMethod -Uri https://get.scoop.sh | Invoke-Expression; scoop install mpv"
+            .to_string()
+    };
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(600),
+        tokio::process::Command::new("powershell.exe")
+            .args([
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                &script,
+            ])
+            .output(),
+    )
+    .await
+    .map_err(|_| "安装超时（10 分钟）；请检查网络后重试".to_string())?
+    .map_err(|e| format!("无法启动 PowerShell: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let detail = if stderr.is_empty() { stdout } else { stderr };
+        return Err(format!("安装失败（{}）: {}", output.status, detail));
+    }
+    if find_mpv().is_none() {
+        return Err("安装命令已完成，但仍未找到 mpv.exe；请重新打开客户端后检测".into());
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+#[tauri::command]
+pub async fn install_mpv() -> Result<(), String> {
+    Err("一键安装目前仅支持 Windows".into())
+}
+
+#[cfg(not(target_os = "macos"))]
 #[tauri::command]
 pub async fn open_player(
     url: String,
     title: String,
     audio: Option<String>,
-    headers: Option<HashMap<String, String>>,
+    _headers: Option<HashMap<String, String>>,
     reconnect: bool,
 ) -> Result<(), String> {
     use std::process::Command;
@@ -139,23 +295,35 @@ pub async fn open_player(
     if reconnect {
         args.push(format!("--stream-lavf-o={}", mpv_core::common::RECONNECT));
     }
-    if let Some(headers) = headers {
-        if let Some(referer) = headers.get("Referer") {
-            args.push(format!("--referrer={referer}"));
-        }
-        if let Some(user_agent) = headers.get("User-Agent") {
-            args.push(format!("--user-agent={user_agent}"));
-        }
+    let headers = mpv_core::series::play_headers(&url);
+    if let Some(referer) = headers.get("Referer") {
+        args.push(format!("--referrer={referer}"));
+    }
+    if let Some(user_agent) = headers.get("User-Agent") {
+        args.push(format!("--user-agent={user_agent}"));
+    }
+    if let Some(cookie) = headers.get("Cookie") {
+        args.push(format!("--http-header-fields=Cookie: {cookie}"));
     }
     if let Some(a) = &audio {
         args.push(format!("--audio-file={a}"));
     }
     args.push(url);
 
-    Command::new("mpv")
+    let mpv = find_mpv().ok_or_else(|| {
+        "找不到 mpv.exe；请先执行 `scoop install mpv`，或把 mpv 加入系统 PATH".to_string()
+    })?;
+    let mut child = Command::new(&mpv)
         .args(&args)
         .spawn()
-        .map_err(|e| format!("无法启动 mpv: {e}"))?;
+        .map_err(|e| format!("无法启动 mpv（{}）: {e}", mpv.display()))?;
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    if let Some(status) = child
+        .try_wait()
+        .map_err(|e| format!("无法检查 mpv 状态: {e}"))?
+    {
+        return Err(format!("mpv 启动后立即退出: {status}"));
+    }
     Ok(())
 }
 
@@ -224,12 +392,26 @@ pub async fn parse_series_episode(
         "title": info.title,
         "living": info.living,
         "streams": streams,
-        "headers": mpv_core::series::play_headers(&url),
         "episode_count": info.episode_count,
         "season_id": info.season_id,
     }))
 }
 
+/// 查询 B 站登录凭据是否存在。
+#[tauri::command]
+pub fn bilibili_login_status() -> bool {
+    mpv_core::auth::bilibili::has_cookie()
+}
+
+/// 导入 B 站导出的 Cookie 字符串。
+#[tauri::command]
+pub fn bilibili_import_cookie(cookie: String) -> Result<(), String> {
+    let cookie = cookie.trim();
+    if cookie.is_empty() {
+        return Err("Cookie 为空".into());
+    }
+    mpv_core::auth::bilibili::save_cookie(cookie).map_err(|e| format!("保存 Cookie 失败: {e}"))
+}
 /// 追剧清单：列出所有。
 #[tauri::command]
 pub async fn watchlist_list() -> Result<Vec<WatchEntry>, String> {
@@ -251,6 +433,12 @@ pub async fn watchlist_list() -> Result<Vec<WatchEntry>, String> {
 #[tauri::command]
 pub async fn watchlist_add(url: String, nick: String, total: usize) -> Result<(), String> {
     mpv_core::series::watchlist::add(&url, &nick, total).map_err(|e| format!("保存失败: {e}"))
+}
+
+/// 追剧清单：删除。
+#[tauri::command]
+pub async fn watchlist_remove(url: String) -> Result<(), String> {
+    mpv_core::series::watchlist::remove(&url).map_err(|e| format!("删除失败: {e}"))
 }
 
 /// 找到本地可用端口。

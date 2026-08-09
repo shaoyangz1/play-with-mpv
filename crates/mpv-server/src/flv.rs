@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use bytes::Bytes;
-use futures::Stream;
+use futures::{Stream, StreamExt};
 use mpv_core::common::pick;
 use mpv_core::platforms;
 
@@ -57,119 +57,114 @@ pub fn relay_stream(
             seg += 1;
             eprintln!("[seg {seg}] 线路{} 连接, last_out={last_out}", line % urls.len());
 
-            // 收集本段全部字节
-            let body_bytes = match resp.bytes().await {
-                Ok(b) => b,
-                Err(e) => {
-                    eprintln!("[seg {seg}] 读取上游失败: {e}");
-                    line += 1;
-                    continue;
-                }
-            };
-
-            let data = body_bytes.as_ref();
-            let mut pos: usize = 0;
-
-            // FLV 文件头(9) + PreviousTagSize0(4) = 13 字节
-            let _header_end = pos + 13;
-            if first_segment {
-                if data.len() >= 13 {
-                    yield Ok(Bytes::copy_from_slice(&data[..13]));
-                    first_segment = false;
-                }
-                pos = 13;
-            } else {
-                if data.len() < 13 {
-                    break;
-                }
-                pos = 13;
-            }
-
+            let mut body = resp.bytes_stream();
+            let mut buffer = Vec::new();
+            let mut header_done = false;
             let mut resume = last_src;
             let mut first_tag = true;
             let mut dropped: u64 = 0;
             let mut drop_from: Option<i64> = None;
 
-            while pos + 11 <= data.len() {
-                let th = &data[pos..pos + 11];
-                pos += 11;
-
-                let dsize = ((th[1] as u32) << 16) | ((th[2] as u32) << 8) | (th[3] as u32);
-                let ts = ((th[4] as i64) << 16)
-                    | ((th[5] as i64) << 8)
-                    | (th[6] as i64)
-                    | ((th[7] as i64) << 24);
-
-                let data_end = pos + dsize as usize + 4; // +4 for PreviousTagSize
-                if data_end > data.len() {
-                    break;
-                }
-                let tag_data = &data[pos..pos + dsize as usize];
-                pos += dsize as usize + 4; // skip data + PreviousTagSize(4)
-
-                if first_tag {
-                    first_tag = false;
-                    if out_base.is_none() {
-                        out_base = Some(-ts);
-                        resume = None;
-                    } else if let Some(ls) = last_src {
-                        if (ts - ls).abs() > WINDOW {
-                            out_base = Some((last_out + GAP) - ts);
-                            resume = None;
-                        }
+            while let Some(chunk) = body.next().await {
+                let chunk = match chunk {
+                    Ok(chunk) => chunk,
+                    Err(e) => {
+                        eprintln!("[seg {seg}] 读取上游失败: {e}");
+                        break;
                     }
-                }
+                };
+                buffer.extend_from_slice(&chunk);
 
-                // 丢弃重复回放帧
-                if let Some(r) = resume {
-                    if ts <= r {
-                        if drop_from.is_none() {
-                            drop_from = Some(ts);
-                        }
-                        dropped += 1;
+                if !header_done {
+                    if buffer.len() < 13 {
                         continue;
                     }
+                    if first_segment {
+                        yield Ok(Bytes::copy_from_slice(&buffer[..13]));
+                        first_segment = false;
+                    }
+                    buffer.drain(..13);
+                    header_done = true;
                 }
 
-                if dropped > 0 {
-                    let df = drop_from.unwrap_or(0);
-                    eprintln!(
-                        "[seg {seg}] 丢弃重复回放 {dropped} 帧(~{}ms)，从 out_ts={} 续播",
-                        resume.unwrap_or(0) - df,
-                        ts + out_base.unwrap_or(0)
-                    );
-                    dropped = 0;
-                }
+                loop {
+                    if buffer.len() < 11 {
+                        break;
+                    }
+                    let dsize = ((buffer[1] as u32) << 16)
+                        | ((buffer[2] as u32) << 8)
+                        | (buffer[3] as u32);
+                    let tag_size = 11 + dsize as usize + 4;
+                    if buffer.len() < tag_size {
+                        break;
+                    }
 
-                let ob = out_base.unwrap_or(0);
-                let new_ts = ts + ob;
+                    let tag = buffer.drain(..tag_size).collect::<Vec<_>>();
+                    let th = &tag[..11];
+                    let ts = ((th[4] as i64) << 16)
+                        | ((th[5] as i64) << 8)
+                        | (th[6] as i64)
+                        | ((th[7] as i64) << 24);
+                    let tag_data = &tag[11..11 + dsize as usize];
 
-                // 构建 FLV tag header（改写时间戳）+ data + PreviousTagSize
-                let prev_size = (11 + dsize) as u32;
-                let mut tag_buf = vec![
-                    th[0],
-                    (dsize >> 16) as u8,
-                    (dsize >> 8) as u8,
-                    dsize as u8,
-                    // timestamp lower 3 bytes
-                    ((new_ts as u32) >> 16) as u8,
-                    ((new_ts as u32) >> 8) as u8,
-                    (new_ts as u32) as u8,
-                    // timestamp upper 1 byte
-                    (new_ts >> 24) as u8,
-                    // stream_id = 0 (3 bytes)
-                    0, 0, 0,
-                ];
-                tag_buf.extend_from_slice(tag_data);
-                tag_buf.extend_from_slice(&prev_size.to_be_bytes());
+                    if first_tag {
+                        first_tag = false;
+                        if out_base.is_none() {
+                            out_base = Some(-ts);
+                            resume = None;
+                        } else if let Some(ls) = last_src {
+                            if (ts - ls).abs() > WINDOW {
+                                out_base = Some((last_out + GAP) - ts);
+                                resume = None;
+                            }
+                        }
+                    }
 
-                yield Ok(Bytes::from(tag_buf));
+                    if let Some(r) = resume {
+                        if ts <= r {
+                            if drop_from.is_none() {
+                                drop_from = Some(ts);
+                            }
+                            dropped += 1;
+                            continue;
+                        }
+                    }
 
-                if new_ts > last_out {
-                    last_out = new_ts;
-                }
-                if last_src.is_none() || ts > last_src.unwrap() {
-                    last_src = Some(ts);
+                    if dropped > 0 {
+                        let df = drop_from.unwrap_or(0);
+                        eprintln!(
+                            "[seg {seg}] 丢弃重复回放 {dropped} 帧(~{}ms)，从 out_ts={} 续播",
+                            resume.unwrap_or(0) - df,
+                            ts + out_base.unwrap_or(0)
+                        );
+                        dropped = 0;
+                    }
+
+                    let new_ts = ts + out_base.unwrap_or(0);
+                    let prev_size = (11 + dsize) as u32;
+                    let mut tag_buf = vec![
+                        th[0],
+                        (dsize >> 16) as u8,
+                        (dsize >> 8) as u8,
+                        dsize as u8,
+                        ((new_ts as u32) >> 16) as u8,
+                        ((new_ts as u32) >> 8) as u8,
+                        new_ts as u32 as u8,
+                        (new_ts >> 24) as u8,
+                        0,
+                        0,
+                        0,
+                    ];
+                    tag_buf.extend_from_slice(tag_data);
+                    tag_buf.extend_from_slice(&prev_size.to_be_bytes());
+                    yield Ok(Bytes::from(tag_buf));
+
+                    if new_ts > last_out {
+                        last_out = new_ts;
+                    }
+                    if last_src.is_none() || ts > last_src.unwrap() {
+                        last_src = Some(ts);
+                    }
                 }
             }
 

@@ -20,7 +20,6 @@ pub struct AppState {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             app.manage(Arc::new(AppState {
@@ -34,11 +33,16 @@ pub fn run() {
             commands::parse_room,
             commands::start_proxy,
             commands::stop_proxy,
+            commands::mpv_status,
+            commands::install_mpv,
             commands::open_player,
             commands::get_series_info,
             commands::parse_series_episode,
+            commands::bilibili_login_status,
+            commands::bilibili_import_cookie,
             commands::watchlist_list,
             commands::watchlist_add,
+            commands::watchlist_remove,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
