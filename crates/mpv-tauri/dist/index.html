@@ -200,7 +200,7 @@
       try {
         showStatus('启动代理…', 'loading');
         currentProxyPort = await invoke('start_proxy', { url: currentUrl, quality: null });
-        await invoke('open_player', { url: `http://127.0.0.1:${currentProxyPort}/live.flv`, title: currentUrl, audio: null, headers: null, reconnect: true });
+        await invoke('open_player', { url: `http://127.0.0.1:${currentProxyPort}/live.flv`, sourceUrl: currentUrl, title: currentUrl, audio: null, headers: null, reconnect: true });
         showStatus(`正在播放（端口 ${currentProxyPort}）`, 'live');
       } catch (error) { showStatus(`启动失败: ${String(error)}`, 'error'); }
     }
@@ -213,7 +213,7 @@
         const info = await invoke('parse_series_episode', { url: currentUrl, episode });
         const stream = info.streams.reduce((best, item) => !best || item.quality > best.quality ? item : best, null);
         if (!stream || !stream.url) throw new Error('未取到可播放的流');
-        await invoke('open_player', { url: stream.url, title: info.title || info.nick || currentUrl, audio: stream.audio || null, headers: null, reconnect: false });
+        await invoke('open_player', { url: stream.url, sourceUrl: currentUrl, title: info.title || info.nick || currentUrl, audio: stream.audio || null, headers: null, reconnect: false });
         showStatus(`正在播放：${info.title || info.nick || episode}`, 'live');
       } catch (error) { showStatus(`播放失败: ${String(error)}`, 'error'); }
     }

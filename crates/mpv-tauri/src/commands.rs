@@ -105,6 +105,7 @@ pub async fn stop_proxy(state: State<'_, Arc<AppState>>) -> Result<(), String> {
 #[tauri::command]
 pub async fn open_player(
     url: String,
+    source_url: Option<String>,
     title: String,
     audio: Option<String>,
     _headers: Option<HashMap<String, String>>,
@@ -112,7 +113,7 @@ pub async fn open_player(
 ) -> Result<(), String> {
     use std::process::Command;
 
-    let headers = mpv_core::series::play_headers(&url);
+    let headers = mpv_core::series::play_headers(source_url.as_deref().unwrap_or(&url));
     let iina_url =
         mpv_core::common::iina_url(&title, &url, Some(&headers), audio.as_deref(), reconnect);
     Command::new("open")
@@ -281,6 +282,7 @@ pub async fn install_mpv() -> Result<(), String> {
 #[tauri::command]
 pub async fn open_player(
     url: String,
+    source_url: Option<String>,
     title: String,
     audio: Option<String>,
     _headers: Option<HashMap<String, String>>,
@@ -295,7 +297,7 @@ pub async fn open_player(
     if reconnect {
         args.push(format!("--stream-lavf-o={}", mpv_core::common::RECONNECT));
     }
-    let headers = mpv_core::series::play_headers(&url);
+    let headers = mpv_core::series::play_headers(source_url.as_deref().unwrap_or(&url));
     if let Some(referer) = headers.get("Referer") {
         args.push(format!("--referrer={referer}"));
     }
