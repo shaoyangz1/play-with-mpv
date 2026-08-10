@@ -1,6 +1,6 @@
 [package]
 name = "mpv-server"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "本地 FLV 转流代理：断流重签 + 时间戳拼接，给播放器一个永不中断的 localhost 地址"
 

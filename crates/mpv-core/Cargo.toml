@@ -1,6 +1,6 @@
 [package]
 name = "mpv-core"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "直播/点播流解析核心库：平台派发、清晰度选择、m3u 生成"
 

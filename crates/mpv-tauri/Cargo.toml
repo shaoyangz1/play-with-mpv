@@ -1,6 +1,6 @@
 [package]
 name = "mpv-tauri"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Tauri 桌面客户端：播放直播 + B 站番剧"
 
