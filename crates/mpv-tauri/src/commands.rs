@@ -153,6 +153,26 @@ fn find_mpv() -> Option<std::path::PathBuf> {
         }
     }
 
+    if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+        let path = PathBuf::from(local_app_data)
+            .join("Microsoft")
+            .join("WinGet")
+            .join("Links")
+            .join("mpv.exe");
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+
+    if let Ok(program_files) = std::env::var("ProgramFiles") {
+        let path = PathBuf::from(program_files)
+            .join("MPV Player")
+            .join("mpv.exe");
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+
     None
 }
 
@@ -182,15 +202,44 @@ fn find_scoop() -> Option<std::path::PathBuf> {
     })
 }
 
+#[cfg(target_os = "windows")]
+fn find_winget() -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+
+    if let Ok(output) = std::process::Command::new("where.exe")
+        .arg("winget.exe")
+        .output()
+    {
+        if output.status.success() {
+            if let Some(path) = String::from_utf8_lossy(&output.stdout).lines().next() {
+                let path = PathBuf::from(path.trim());
+                if path.is_file() {
+                    return Some(path);
+                }
+            }
+        }
+    }
+    std::env::var("LOCALAPPDATA")
+        .ok()
+        .and_then(|local_app_data| {
+            let path = PathBuf::from(local_app_data)
+                .join("Microsoft")
+                .join("WindowsApps")
+                .join("winget.exe");
+            path.is_file().then_some(path)
+        })
+}
+
 #[derive(Debug, Serialize)]
 pub struct PlayerStatus {
     pub found: bool,
     pub path: Option<String>,
     pub version: Option<String>,
     pub scoop_found: bool,
+    pub winget_found: bool,
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
 #[tauri::command]
 pub fn mpv_status() -> Result<PlayerStatus, String> {
     let Some(path) = find_mpv() else {
@@ -199,6 +248,7 @@ pub fn mpv_status() -> Result<PlayerStatus, String> {
             path: None,
             version: None,
             scoop_found: find_scoop().is_some(),
+            winget_found: find_winget().is_some(),
         });
     };
     let output = std::process::Command::new(&path)
@@ -217,6 +267,38 @@ pub fn mpv_status() -> Result<PlayerStatus, String> {
         path: Some(path.display().to_string()),
         version,
         scoop_found: find_scoop().is_some(),
+        winget_found: find_winget().is_some(),
+    })
+}
+
+#[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+#[tauri::command]
+pub fn mpv_status() -> Result<PlayerStatus, String> {
+    let Some(path) = find_mpv() else {
+        return Ok(PlayerStatus {
+            found: false,
+            path: None,
+            version: None,
+            scoop_found: false,
+            winget_found: false,
+        });
+    };
+    let output = std::process::Command::new(&path)
+        .arg("--version")
+        .output()
+        .map_err(|e| format!("无法执行 mpv（{}）: {e}", path.display()))?;
+    if !output.status.success() {
+        return Err(format!("mpv 检测失败: {}", output.status));
+    }
+    Ok(PlayerStatus {
+        found: true,
+        path: Some(path.display().to_string()),
+        version: String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .next()
+            .map(str::to_string),
+        scoop_found: false,
+        winget_found: false,
     })
 }
 
@@ -228,38 +310,44 @@ pub fn mpv_status() -> Result<PlayerStatus, String> {
         path: Some("IINA".into()),
         version: Some("macOS 默认播放器".into()),
         scoop_found: false,
+        winget_found: false,
     })
 }
 
 #[cfg(target_os = "windows")]
 #[tauri::command]
 pub async fn install_mpv() -> Result<(), String> {
-    let script = if let Some(scoop) = find_scoop() {
-        format!(
-            "& '{}' install mpv",
-            scoop.display().to_string().replace('\'', "''")
-        )
+    let mut command = if let Some(scoop) = find_scoop() {
+        let mut command = tokio::process::Command::new("cmd.exe");
+        command.args([
+            "/D",
+            "/S",
+            "/C",
+            &format!("\"{}\" install mpv", scoop.display()),
+        ]);
+        command
+    } else if let Some(winget) = find_winget() {
+        let mut command = tokio::process::Command::new(winget);
+        command.args([
+            "install",
+            "--id",
+            "shinchiro.mpv",
+            "--exact",
+            "--silent",
+            "--accept-package-agreements",
+            "--accept-source-agreements",
+            "--disable-interactivity",
+        ]);
+        command
     } else {
-        "Invoke-RestMethod -Uri https://get.scoop.sh | Invoke-Expression; scoop install mpv"
-            .to_string()
+        return Err(
+            "未找到 Scoop 或 Winget。请手动安装 mpv，并确保 mpv.exe 已加入系统 PATH".into(),
+        );
     };
-    let output = tokio::time::timeout(
-        std::time::Duration::from_secs(600),
-        tokio::process::Command::new("powershell.exe")
-            .args([
-                "-NoLogo",
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-Command",
-                &script,
-            ])
-            .output(),
-    )
-    .await
-    .map_err(|_| "安装超时（10 分钟）；请检查网络后重试".to_string())?
-    .map_err(|e| format!("无法启动 PowerShell: {e}"))?;
+    let output = tokio::time::timeout(std::time::Duration::from_secs(600), command.output())
+        .await
+        .map_err(|_| "安装超时（10 分钟）；请检查网络后重试".to_string())?
+        .map_err(|e| format!("无法启动 mpv 安装程序: {e}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();

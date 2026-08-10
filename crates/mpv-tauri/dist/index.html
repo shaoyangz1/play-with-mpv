@@ -310,7 +310,9 @@
           const install = document.getElementById('mpv-install');
           install.style.display = 'inline-block';
           install.dataset.scoopFound = result.scoop_found ? 'true' : 'false';
-          showStatus(result.scoop_found ? '未找到 mpv，可以使用 Scoop 一键安装' : '未找到 mpv 和 Scoop，可以先安装 Scoop 再安装 mpv', 'error');
+          install.dataset.wingetFound = result.winget_found ? 'true' : 'false';
+          const installer = result.scoop_found ? 'Scoop' : (result.winget_found ? 'Winget' : '');
+          showStatus(installer ? `未找到 mpv，可以使用 ${installer} 一键安装` : '未找到 mpv、Scoop 或 Winget，请手动安装 mpv', 'error');
         }
       } catch (error) { showStatus(`mpv 检测失败: ${String(error)}`, 'error'); }
       finally { button.disabled = false; button.textContent = '检测 mpv'; }
@@ -319,12 +321,15 @@
     async function installMpv() {
       const button = document.getElementById('mpv-install');
       const withScoop = button.dataset.scoopFound === 'true';
-      const message = withScoop
-        ? '将通过 Scoop 下载并安装 mpv，是否继续？'
-        : '未检测到 Scoop。将从 get.scoop.sh 安装 Scoop，然后下载并安装 mpv，是否继续？';
+      const withWinget = button.dataset.wingetFound === 'true';
+      if (!withScoop && !withWinget) {
+        return showStatus('未找到 Scoop 或 Winget，请手动安装 mpv 并加入系统 PATH', 'error');
+      }
+      const installer = withScoop ? 'Scoop' : 'Winget';
+      const message = `将通过 ${installer} 下载并安装 mpv，是否继续？`;
       if (!window.confirm(message)) return;
       button.disabled = true;
-      button.textContent = withScoop ? '正在安装 mpv…' : '正在安装 Scoop 和 mpv…';
+      button.textContent = '正在安装 mpv…';
       showStatus('安装过程中请保持网络连接，不要关闭客户端…', 'loading');
       try {
         await invoke('install_mpv');
