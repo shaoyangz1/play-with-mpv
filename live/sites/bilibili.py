@@ -98,7 +98,7 @@ def parse(url: str) -> dict:
         return info
 
     info["nick"], info["title"] = _room_meta(rid)
-    # 请求 qn=10000 原画;权限不足接口静默降档。codec=0 取 H.264,IINA/mpv 最稳。
+    # 请求 qn=10000 原画;权限不足接口静默降档。codec=0 取 H.264,mpv 最稳。
     q = urllib.parse.urlencode({
         "room_id": rid, "protocol": "0,1", "format": "0,1,2", "codec": "0",
         "qn": 10000, "platform": "web", "ptype": 8,

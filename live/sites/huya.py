@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""虎牙(huya.com)平台解析模块 —— iina-plus (Huya.swift / HuyaUrl.swift) 的 Python 复刻。
+"""虎牙(huya.com)平台解析模块 —— 参考 Huya.swift / HuyaUrl.swift 的签名实现复刻。
 
 平台模块统一接口(见 sites/__init__.py):
     DOMAINS        匹配的域名关键字

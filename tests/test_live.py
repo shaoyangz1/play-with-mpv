@@ -60,20 +60,6 @@ class TestPick(unittest.TestCase):
 
 
 class TestPlayerPlatform(unittest.TestCase):
-    def test_windows_defaults_to_mpv(self):
-        with mock.patch.object(common.sys, "platform", "win32"):
-            self.assertEqual(common.default_player(), "mpv")
-
-    def test_macos_defaults_to_iina(self):
-        with mock.patch.object(common.sys, "platform", "darwin"):
-            self.assertEqual(common.default_player(), "iina")
-
-    def test_iina_is_rejected_off_macos(self):
-        with mock.patch.object(cli.sys, "platform", "win32"), self.assertRaisesRegex(
-            RuntimeError, "--player mpv"
-        ):
-            cli._open_iina("https://example.com/live.m3u")
-
     def test_mpv_executable_skips_project_console_script(self):
         def which(command, path=None):
             if path is None:
@@ -107,28 +93,6 @@ class TestM3U(unittest.TestCase):
     def test_single_line_no_backups(self):
         content = common.m3u_content("A", _stream(0, "only", []))
         self.assertEqual(content.splitlines(), ["#EXTM3U", "#EXTINF:-1 ,A", "only"])
-
-    def test_single_m3u_layout(self):
-        self.assertEqual(
-            common.single_m3u("标题", "http://127.0.0.1:8787/live.flv").splitlines(),
-            ["#EXTM3U", "#EXTINF:-1 ,标题", "http://127.0.0.1:8787/live.flv"],
-        )
-
-    def test_iina_local_url_plain(self):
-        u = common.iina_local_url("标题", "/tmp/x.m3u")
-        self.assertTrue(u.startswith("iina://open?"))
-        self.assertIn("mpv_force-media-title=", u)   # 靠 #EXTINF 显示标题,但仍带上
-        self.assertIn("mpv_stream-lavf-o=", u)
-        self.assertNotIn("mpv_audio-file=", u)
-
-    def test_iina_local_url_with_headers_and_audio(self):
-        # direct 模式:本地 m3u + referer/UA + DASH 音轨
-        u = common.iina_local_url("标题", "/tmp/x.m3u",
-                                  {"Referer": "https://www.bilibili.com/", "User-Agent": "UA"},
-                                  "https://cdn/audio.m4s")
-        self.assertIn("mpv_referrer=", u)
-        self.assertIn("mpv_user-agent=", u)
-        self.assertIn("mpv_audio-file=", u)
 
 
 class TestHttpHelpers(unittest.TestCase):

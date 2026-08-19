@@ -1,6 +1,6 @@
 # play-with-mvp 开发约定
 
-面向 IINA/mpv 的**直播**流解析器 + **点播**扩展。两个包:
+面向 mpv 的**直播**流解析器 + **点播**扩展。两个包:
 - `live` — 纯直播(虎牙/抖音/斗鱼/B站直播);
 - `series` — 点播(B站番剧/影视),**复用** live 的 common/播放/B站登录 cookie。
 入口分开:`live_cli.py`(直播)、`series_cli.py`(点播)。
@@ -11,7 +11,7 @@ live 保持干净:不含任何点播代码。后续开发遵循以下约定。
 - Python 固定 `3.14.*`(见 pyproject),用 [uv](https://github.com/astral-sh/uv) 运行。
 - **纯标准库,零第三方依赖**。不要引入新依赖——能几行标准库搞定的不装包。
 - 入口:`uv run python live_cli.py ...`(直播)、`uv run python series_cli.py ...`(点播);`python -m live` / `python -m series` 仅作兼容。
-- 播放器:直播按平台选择(macOS 默认 IINA,Windows/Linux 默认 mpv);点播统一 mpv(DASH 音视频分轨合并需 mpv);Windows 用 Scoop 安装 `mpv`。
+- 播放器:直播与点播统一用 mpv(DASH 音视频分轨靠 `--audio-file` 合并);Windows 用 Scoop 安装 `mpv`。
 
 ## 结构
 
@@ -52,8 +52,7 @@ tests/               标准库 unittest(test_live / test_series)
 - **断流修复**是本项目核心价值:很多平台的 flv 每 ~2 分钟正常关闭连接(EOF),播放需带完整
   `reconnect=1,reconnect_streamed=1,reconnect_at_eof=1,reconnect_on_network_error=1,reconnect_delay_max=5`;
   `serve` 模式进一步在服务端重解析 + 改写 FLV 时间戳无缝续播。改动 `server.py` 的续播/去重逻辑要格外小心。
-- macOS 的 IINA 打开走 `iina://` scheme,Windows/Linux 走 mpv 直连;IINA 标题栏对网络直链只显示文件名,
-  故用本地 m3u 的 `#EXTINF` 名来显示标题。
+- 标题栏:mpv 用 `--force-media-title` 显示房间名/分集标题。
 - **代理复用契约**:cli 生成的本地地址把房间/清晰度写进 query(`?room=&quality=`,`cli._serve_url`),
   server 端 `parse_request` 据此解析(`?room=` 优先,否则路径 slug 网关;`?quality=` 优先,否则全局默认)。
   这让一个常驻代理服务任意平台任意房间。`--mode serve-only` 起的裸代理 `ROOM=None`,裸连 `/live.flv`
@@ -62,8 +61,7 @@ tests/               标准库 unittest(test_live / test_series)
 - **series(点播)**:番剧是完整文件,没有断流问题,单独成包、不进 live。走 pgc `playurl`
   (明文、无需 wbi),`fnval=4048` 取 DASH(VIP 高清 1080P+/4K/HDR,音视频分轨:stream 带 `audio` 字段;
   `fnval=1` mp4 仅 720P,作回退)。选集 `--episode N` 优先按正片集号(ep.title)匹配、同集号取时长
-  最长(避开 44s 看点),`latest` 取末集。播放统一 mpv:DASH 分轨把音轨作 `--audio-file` 合并——
-  IINA 无法为网络流挂外置音轨(file-local 选项走 setString 会被 loadfile 重置),故点播不再用 IINA。
+  最长(避开 44s 看点),`latest` 取末集。播放统一 mpv:DASH 分轨把音轨作 `--audio-file` 合并。
   `--serve` 起本地 HLS 转推(ffmpeg `-c copy` 合并音视频),`--download` 下载合并成 mp4;两者共用
   `serve.py` 的 ffmpeg 命令,`-headers` 是 per-input 选项,必须放在**每个 `-i` 之前**,否则音轨拉流 403。
   它 import `live.common` 和 `live.sites.bilibili._load_cookie`(B站登录直播/番剧共用);依赖方向单向

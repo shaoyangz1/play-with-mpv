@@ -1,16 +1,16 @@
 # play-with-mvp
 
-用 **IINA/mpv** 播放直播与 B 站番剧。直播支持虎牙、抖音、斗鱼、哔哩哔哩，并通过本地代理自动跨 FLV 断流续播。
+用 **mpv** 播放直播与 B 站番剧。直播支持虎牙、抖音、斗鱼、哔哩哔哩，并通过本地代理自动跨 FLV 断流续播。
 
 平台解析在后台完成,给播放器一个稳定地址来播放。
 
 ## 依赖
 
-- macOS：使用 [IINA](https://iina.io/)，也可安装 [mpv 官网](https://mpv.io/) 的 mpv (`brew install --cask iina` / `brew install mpv`)
+- macOS：安装 [mpv 官网](https://mpv.io/) 的 mpv (`brew install mpv`)
 - Windows：使用 [mpv 官网](https://mpv.io/)，通过 Scoop 安装：`scoop install mpv`
 - [uv](https://github.com/astral-sh/uv)(纯标准库、无第三方依赖;Python 3.14 由 uv 自动装好)
 
-程序会按平台选择默认播放器：macOS 默认 IINA，Windows/Linux 默认 mpv；也可用 `--player iina|mpv` 显式指定。
+程序统一用 mpv 播放。
 
 安装 uv:
 
@@ -79,7 +79,6 @@ url           直播间地址(如 https://live.bilibili.com/24678311),--mode ser
 --title T     自定义播放器窗口标题,默认用房间名(主播名)
 --mode M      serve(默认) / serve-only / m3u / direct / print
 --port P      serve 模式端口,默认 8787
---player P    播放器:macOS 默认 iina,Windows/Linux 默认 mpv
 --grace S     serve 模式无连接空闲 S 秒后自动退出,<=0 常驻,默认 180
 ```
 
@@ -88,11 +87,9 @@ url           直播间地址(如 https://live.bilibili.com/24678311),--mode ser
 
 ## 说明
 
-- **窗口标题**:默认显示房间名(主播名)。macOS 的 IINA 对网络直链只显示文件名、`force-media-title` 在标题栏
-  不生效,故 `serve`/`m3u` 模式改为给 IINA 一个含 `#EXTINF:-1 ,<标题>` 的本地 m3u 来显示标题；mpv
-  则直接用 `--force-media-title`。`--title` 可覆盖。
+- **窗口标题**:默认显示房间名(主播名)。mpv 用 `--force-media-title` 设置标题栏;`--title` 可覆盖。
 - **请求头**:`serve` 模式的 referer/UA 由本地代理负责,播放器直连 localhost 无需带头;`direct`/`m3u`
-  直连平台 CDN 时,mpv 用 `--referrer`/`--user-agent`,macOS IINA 用 `iina://` 的 `mpv_referrer`/`mpv_user-agent`。
+  直连平台 CDN 时,mpv 用 `--referrer`/`--user-agent`。
 - **端口探测并发**:某些启用了 TUN/过滤驱动的代理软件会让"连接被拒绝"延迟 ~2s,serve 模式并发探测端口,
   避免首次启动被拖慢;发现本项目已在跑的代理(靠 `/__ping__` 识别)则直接复用、不重复起。
 - **哔哩哔哩原画/登录**:B 站原画/4K 需登录后取流。两种方式:
@@ -117,7 +114,7 @@ uv run python series_cli.py https://www.bilibili.com/bangumi/play/ep285395      
 
 - `--episode N`:**正片集号**(优先按分集标题里的集号匹配,长番混入重制版/特别篇/看点时也能对上);`latest` 为最新一集;`ep` 地址也支持 `--episode`,并会打印整季 `ss` 号(从 ep 反查 ss)。
 - 取 **DASH 流**(音视频分轨),大会员正片用 `uv run python live_cli.py --login bilibili` 的 cookie 解锁,画质可达 **1080P高码率 / 4K / HDR**(默认最高,`--quality` 指定档位)。
-- 播放统一 **mpv**(DASH 音视频分轨靠 `--audio-file` 合并;IINA 无法为网络流挂外置音轨)。未指定集数时交互选择,回车默认最新。
+- 播放统一 **mpv**(DASH 音视频分轨靠 `--audio-file` 合并)。未指定集数时交互选择,回车默认最新。
 - **`--serve`**:本地 HLS 转推(ffmpeg `-c copy` 无损合并音视频),打印 `http://<局域网IP>:<端口>/index.m3u8` 供手机/局域网 mpv 播放,可拖动进度。
 - **`--download`**:合并下载成单个 mp4(`--output` 指定路径,默认按分集标题命名存当前目录)。
 
@@ -137,7 +134,7 @@ live/               # 直播主包(纯直播)
   __main__.py            # 兼容旧的模块运行方式
   cli.py                 # 命令行:参数解析、端口选择、启动播放器
   server.py              # 本地转流代理:跨断流自愈、FLV 时间戳改写
-  common.py              # 公共工具:HTTP(gzip/POST)、清晰度选择、IINA/mpv 参数、m3u 生成(series 也复用)
+  common.py              # 公共工具:HTTP(gzip/POST)、清晰度选择、mpv 参数、m3u 生成(series 也复用)
   qr.py                  # 纯标准库 QR 生成 + 终端渲染(B 站扫码登录用)
   sites/
     __init__.py          # 直播平台派发层(按域名路由)

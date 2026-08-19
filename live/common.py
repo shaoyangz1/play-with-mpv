@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""平台无关的公共工具:HTTP、清晰度选择、IINA/mpv 播放参数、m3u 生成。
+"""平台无关的公共工具:HTTP、清晰度选择、mpv 播放参数、m3u 生成。
 
 各平台解析模块(如 huya.py)与派发层(sites.py)共用这里的东西。
 """
@@ -8,7 +8,6 @@ import hashlib
 import os
 import shutil
 import sys
-import urllib.parse
 import urllib.request
 
 # 完整 reconnect 开关(含 reconnect_at_eof)。很多平台的 flv 会周期性正常关闭连接(EOF),
@@ -19,11 +18,6 @@ RECONNECT = ("reconnect=1,reconnect_streamed=1,reconnect_at_eof=1,"
 # 通用桌面 UA,平台没特别要求时用它
 DEFAULT_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
               "(KHTML, like Gecko) Version/17.3.1 Safari/605.1.15")
-
-
-def default_player() -> str:
-    """macOS 默认用 IINA，其余平台默认用 PATH 中的 mpv。"""
-    return "iina" if sys.platform == "darwin" else "mpv"
 
 
 def mpv_executable() -> str:
@@ -76,59 +70,11 @@ def pick(info: dict, quality: str = None):
     return name, streams[name]
 
 
-def _scheme(url: str, title: str, mpv_opts: dict, reconnect: bool = True) -> str:
-    opts = {"force-media-title": title, "ytdl": "no"}
-    if reconnect:
-        opts["stream-lavf-o"] = RECONNECT
-    opts.update(mpv_opts)
-    q = ["url=" + urllib.parse.quote(url, safe="")]
-    for k, v in opts.items():
-        q.append(f"mpv_{k}=" + urllib.parse.quote(v, safe=""))
-    return "iina://open?" + "&".join(q)
-
-
-def _header_opts(headers: dict) -> dict:
-    """把拉流 HTTP 头映射成对应的 mpv 选项(播放器直接拉流时需要)。"""
-    opts = {}
-    if headers:
-        if headers.get("Referer"):
-            opts["referrer"] = headers["Referer"]
-        if headers.get("User-Agent"):
-            opts["user-agent"] = headers["User-Agent"]
-    return opts
-
-
-def iina_url(title: str, flv: str, headers: dict = None, audio: str = None,
-             reconnect: bool = True) -> str:
-    """直链/含直链的本地文件(m3u):mpv 直接拉流,需带平台的 referer/UA。
-    audio 非空时(DASH 点播,音视频分轨)作为独立音轨(mpv audio-file)一并交给播放器。"""
-    opts = _header_opts(headers)
-    if audio:
-        opts["audio-file"] = audio
-    return _scheme(flv, title, opts, reconnect)
-
-
-def iina_local_url(title: str, local_url: str, headers: dict = None, audio: str = None,
-                   reconnect: bool = True) -> str:
-    """打开本地 m3u(靠 #EXTINF 名显示标题):
-    - serve 模式:local_url 是 localhost 代理,referer/UA 由代理负责,headers 留空;
-    - direct 模式:m3u 里是平台 CDN 直链,需带 referer/UA;DASH 点播再带 audio 音轨。"""
-    opts = _header_opts(headers)
-    if audio:
-        opts["audio-file"] = audio
-    return _scheme(local_url, title, opts, reconnect)
-
-
 def m3u_content(title: str, stream: dict) -> str:
-    """多线路 m3u 播放列表(卡住可切备用线路);#EXTINF 名即 IINA 显示的标题。"""
+    """多线路 m3u 播放列表(卡住可切备用线路);#EXTINF 名即 mpv 播放列表里的条目名。"""
     out = ["#EXTM3U"]
     urls = [stream["url"]] + stream["backups"]
     for i, u in enumerate(urls):
         out.append(f"#EXTINF:-1 ,{title}" + ("" if i == 0 else f" - 备用{i}"))
         out.append(u)
     return "\n".join(out)
-
-
-def single_m3u(title: str, url: str) -> str:
-    """单条 m3u:靠 #EXTINF 名让 IINA 显示标题(网络直链下 force-media-title 在 IINA 标题栏不生效)。"""
-    return f"#EXTM3U\n#EXTINF:-1 ,{title}\n{url}\n"

@@ -14,7 +14,6 @@
                       direct      单条 flv 直链：最简单，卡住无法恢复
                       print       只解析打印各清晰度地址，不打开播放器
     --port P        serve 模式端口，默认 8787
-    --player P      播放器:macOS 默认 iina，Windows/Linux 默认 mpv
     --login bilibili 扫码登录(终端出二维码)，cookie 存本地供 B 站取流解锁原画/4K
     --login-refresh bilibili 刷新 B 站登录凭据(需先用新版扫码登录保存 refresh_token)
     --login-status  查看 B 站登录状态、会员类型与 cookie 剩余有效期
@@ -34,7 +33,7 @@ from concurrent.futures import ThreadPoolExecutor
 from . import common, sites
 
 PORT_SCAN = 20   # 从 --port 起最多向后扫描多少个端口
-PROXY_MARKERS = (b"play-with-mvp", b"iina-live")
+PROXY_MARKERS = (b"play-with-mvp",)
 
 
 def _probe(port):
@@ -93,23 +92,6 @@ def _serve_url(port, room, quality):
     return f"http://127.0.0.1:{port}/live.flv?" + urllib.parse.urlencode(q, safe="/:")
 
 
-def _open_iina(url):
-    if sys.platform != "darwin":
-        raise RuntimeError("当前平台不支持 IINA，请使用 --player mpv")
-    subprocess.run(["open", url], check=False)
-
-
-def _open_iina_m3u(rid, title, url, headers=None):
-    """给 IINA 一个含直链的本地 m3u,靠 #EXTINF 名显示标题(IINA 对网络直链 force-media-title
-    在标题栏不生效);direct 模式带 referer/UA,serve 模式 headers 留空(代理已带头)。"""
-    d = os.path.join(tempfile.gettempdir(), "MPV-LIVE")
-    os.makedirs(d, exist_ok=True)
-    m3u = os.path.join(d, f"{rid}.m3u")
-    with open(m3u, "w", encoding="utf-8") as f:
-        f.write(common.single_m3u(title, url))
-    _open_iina(common.iina_local_url(title, m3u, headers))
-
-
 def _open_mpv(flv, title, headers):
     args = [common.mpv_executable(), flv, f"--force-media-title={title}", "--ytdl=no",
             f"--stream-lavf-o={common.RECONNECT}"]
@@ -130,7 +112,6 @@ def main(argv: list[str] | None = None, *, prog: str = "mpv-live") -> int:
     ap.add_argument("--mode", default="serve",
                     choices=["serve", "serve-only", "m3u", "direct", "print"])
     ap.add_argument("--port", type=int, default=8787)
-    ap.add_argument("--player", default=common.default_player(), choices=["iina", "mpv"])
     ap.add_argument("--grace", type=int, default=180,
                     help="serve 模式:无连接空闲多少秒后自动退出，<=0 常驻，默认 180")
     ap.add_argument("--login", choices=["bilibili"], default=None,
@@ -215,11 +196,8 @@ def play_room(url, a):
         return 0
 
     if a.mode == "direct":
-        if a.player == "mpv":
-            _open_mpv(flv, title, headers)
-        else:
-            _open_iina_m3u(info["rid"], title, flv, headers)  # 本地 m3u 让 IINA 显示标题
-        print(f"已用直链打开 ({a.player})。注意:卡住无法自动恢复。")
+        _open_mpv(flv, title, headers)
+        print("已用直链打开。注意:卡住无法自动恢复。")
         return 0
 
     if a.mode == "m3u":
@@ -229,11 +207,8 @@ def play_room(url, a):
         with open(path, "w", encoding="utf-8") as f:
             f.write(common.m3u_content(title, stream))
         # m3u 里是 flv 直链，mpv 抓取时仍需 referer/UA。
-        if a.player == "mpv":
-            _open_mpv(path, title, headers)
-        else:
-            _open_iina(common.iina_url(title, path, headers))
-        print(f"已用 m3u 播放列表打开:{path}\n卡住时在 IINA 播放列表切换「备用N」。")
+        _open_mpv(path, title, headers)
+        print(f"已用 m3u 播放列表打开:{path}\n卡住时在 mpv 播放列表切换「备用N」。")
         return 0
 
     # serve 模式:优先复用已有代理，否则在空闲端口新起。房间与清晰度都写进本地地址的
@@ -251,12 +226,7 @@ def play_room(url, a):
             print("警告:本地代理未在预期时间内就绪，仍尝试打开播放器。")
         print(f"本地代理已启动 (PID {srv.pid}，端口 {port})。")
 
-    if a.player == "mpv":
-        _open_mpv(local, title, {})   # 本地代理已带好平台头，mpv 直连 localhost 不需要
-    else:
-        # IINA 标题栏对网络直链只显示文件名，force-media-title 不生效；改用本地 m3u 靠 #EXTINF 名
-        # 显示房间名。local 是 localhost 代理，referer/UA 由代理负责，不用带 headers。
-        _open_iina_m3u(info["rid"], title, local)
+    _open_mpv(local, title, {})   # 本地代理已带好平台头，mpv 直连 localhost 不需要
     print(f"地址:{local}")
 
     if reuse:

@@ -105,8 +105,7 @@ class Handler(BaseHTTPRequestHandler):
         global _active, _last_active
         # 健康探测:供 cli 识别本 skill 的代理(须在房间解析之前拦截)
         if self.path.split("?")[0].rstrip("/") == "/__ping__":
-            # 同时保留旧标记，让升级前后的 cli/代理可以双向识别并复用同一端口。
-            body = b"play-with-mvp iina-live"
+            body = b"play-with-mvp"
             self.send_response(200)
             self.send_header("Content-Type", "text/plain")
             self.send_header("Content-Length", str(len(body)))
