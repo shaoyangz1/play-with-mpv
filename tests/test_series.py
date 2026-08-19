@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 from live import common
-from series import cli, sites
+from series import cli, serve, sites
 from series.sites import bilibili as bgm
 
 
@@ -136,17 +136,62 @@ class TestPlayerArgs(unittest.TestCase):
         self.assertIn("--mute=no", args)
         self.assertIn("--audio-device=auto", args)
 
-    def test_iina_vod_url_does_not_reconnect_at_normal_eof(self):
-        url = common.iina_local_url(
-            "标题",
-            "/tmp/video.m3u",
-            {"Referer": "https://www.bilibili.com/"},
-            "https://cdn/audio.m4s",
-            reconnect=False,
-        )
 
-        self.assertNotIn("mpv_stream-lavf-o=", url)
-        self.assertIn("mpv_audio-file=", url)
+class TestServe(unittest.TestCase):
+    def test_hls_cmd_headers_before_each_input(self):
+        # -headers 是 per-input 选项,必须放在每个 -i 之前,否则音轨输入拉流 403
+        with mock.patch.object(serve, "ffmpeg", return_value="ffmpeg"):
+            cmd = serve.ffmpeg_hls_cmd(
+                "https://cdn/v.m4s", "https://cdn/a.m4s",
+                {"Referer": "https://www.bilibili.com/"}, "/tmp/out")
+
+        self.assertEqual(cmd[0], "ffmpeg")
+        i0, i1 = cmd.index("-i"), cmd.index("-i", cmd.index("-i") + 1)
+        self.assertEqual(cmd[i0 - 2], "-headers")   # 视频输入前有 headers
+        self.assertEqual(cmd[i1 - 2], "-headers")   # 音频输入前有 headers
+        self.assertIn("https://cdn/v.m4s", cmd)
+        self.assertIn("https://cdn/a.m4s", cmd)
+        self.assertIn("index.m3u8", cmd[-1])
+        self.assertIn("-c", cmd)
+        self.assertIn("copy", cmd)
+
+    def test_hls_cmd_omits_headers_when_none(self):
+        with mock.patch.object(serve, "ffmpeg", return_value="ffmpeg"):
+            cmd = serve.ffmpeg_hls_cmd("v.m4s", "a.m4s", {}, "/tmp/out")
+        self.assertNotIn("-headers", cmd)
+
+    def test_lan_ip_is_a_valid_ipv4(self):
+        ip = serve.lan_ip()
+        parts = ip.split(".")
+        self.assertEqual(len(parts), 4)
+        self.assertTrue(all(p.isdigit() and 0 <= int(p) <= 255 for p in parts))
+
+    def test_mp4_cmd_single_stream_when_no_audio(self):
+        # 无音轨(mp4 回退)时只取单条输入,不额外带 -i
+        with mock.patch.object(serve, "ffmpeg", return_value="ffmpeg"):
+            cmd = serve.ffmpeg_mp4_cmd("v.mp4", None, {}, "out.mp4")
+        self.assertEqual(cmd.count("-i"), 1)
+        self.assertIn("out.mp4", cmd[-1])
+        self.assertIn("+faststart", cmd)
+        self.assertNotIn("-headers", cmd)
+
+    def test_mp4_cmd_headers_before_each_input(self):
+        with mock.patch.object(serve, "ffmpeg", return_value="ffmpeg"):
+            cmd = serve.ffmpeg_mp4_cmd(
+                "v.m4s", "a.m4s", {"Referer": "https://www.bilibili.com/"}, "out.mp4")
+        self.assertEqual(cmd.count("-i"), 2)
+        i0, i1 = cmd.index("-i"), cmd.index("-i", cmd.index("-i") + 1)
+        self.assertEqual(cmd[i0 - 2], "-headers")
+        self.assertEqual(cmd[i1 - 2], "-headers")
+
+
+class TestSafeName(unittest.TestCase):
+    def test_strips_path_separators_and_illegal(self):
+        self.assertEqual(cli._safe_name('凡人修仙传 187 "慕兰之战"'), '凡人修仙传 187 慕兰之战')
+        self.assertEqual(cli._safe_name("a/b\\c:d*e?f<g>h|i"), "abcdefghi")
+
+    def test_empty_falls_back(self):
+        self.assertEqual(cli._safe_name("///"), "download")
 
 
 class TestDispatch(unittest.TestCase):

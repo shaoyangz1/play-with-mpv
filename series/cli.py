@@ -1,47 +1,36 @@
 #!/usr/bin/env python3
 """play-with-mvp 点播命令入口(番剧/影视)。
 
-    uv run cli series <番剧地址> [选项]
+    uv run python series_cli.py <番剧地址> [选项]
 
-点播是完整文件、无断流问题,故只有「直链打开」与「打印地址」两种方式(不像直播有 serve 代理)。
+点播是完整文件、无断流问题:本机用 mpv 直连(音视频分轨靠 --audio-file 合并);
+手机/局域网用 --serve 起本地 HLS 转推;--download 下载合并成单个 mp4。
 
 选项:
     --quality Q     清晰度显示名或 qn(如 1080P / 4K / HDR / 112),默认最高
     --line K        选第 K 条线路(0 起),默认 0
     --title T       自定义播放器窗口标题,默认用分集标题
     --episode N     选集:第 N 集(1 起)或 latest(最新一集)
-    --player P      播放器:macOS 默认 iina，Windows/Linux 默认 mpv
     --print         只解析打印各清晰度/线路地址,不打开播放器
+    --serve         本地 HLS 转推:合并音视频,打印 m3u8 地址供手机/局域网 mpv 播放
+    --port P        serve 模式端口,默认 8788
+    --download      下载合并成单个 mp4 文件(--output 指定路径)
+    --output O      下载输出路径,默认用分集标题命名存到当前目录
 """
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 
 from live import common
 
-from . import sites
+from . import serve, sites
 
 _WATCHLIST = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                           ".series_watchlist")
-
-
-def _open_iina(url):
-    if sys.platform != "darwin":
-        raise RuntimeError("当前平台不支持 IINA，请使用 --player mpv")
-    subprocess.run(["open", url], check=False)
-
-
-def _open_iina_m3u(rid, title, url, headers=None, audio=None):
-    """本地 m3u 让 IINA 靠 #EXTINF 名显示标题;带平台 referer/UA + DASH 音轨。"""
-    d = os.path.join(tempfile.gettempdir(), "MPV-SERIES")
-    os.makedirs(d, exist_ok=True)
-    m3u = os.path.join(d, f"{rid}.m3u")
-    with open(m3u, "w", encoding="utf-8") as f:
-        f.write(common.single_m3u(title, url))
-    _open_iina(common.iina_local_url(title, m3u, headers, audio, reconnect=False))
 
 
 def _open_mpv(url, title, headers, audio=None):
@@ -84,9 +73,16 @@ def main(argv: list[str] | None = None, *, prog: str = "mpv-series") -> int:
     ap.add_argument("--title", default=None)
     ap.add_argument("--episode", "--ep", type=_episode_arg, default=None, metavar="N|latest",
                     help="选集:第 N 集(1 起)或 latest(最新一集)")
-    ap.add_argument("--player", default=common.default_player(), choices=["iina", "mpv"])
     ap.add_argument("--print", dest="print_only", action="store_true",
                     help="只解析打印各清晰度/线路地址,不打开播放器")
+    ap.add_argument("--serve", dest="serve", action="store_true",
+                    help="本地 HLS 转推:合并音视频,打印 m3u8 地址供手机/局域网 mpv 播放")
+    ap.add_argument("--port", type=int, default=8788,
+                    help="serve 模式端口,默认 8788")
+    ap.add_argument("--download", dest="download", action="store_true",
+                    help="下载合并成单个 mp4 文件(--output 指定路径)")
+    ap.add_argument("--output", "--out", dest="output", default=None,
+                    help="下载输出路径,默认用分集标题命名存到当前目录")
     a = ap.parse_args(argv)
     try:
         return play(a.url, a)
@@ -176,6 +172,45 @@ def _resolve(url, a, total=None):
     return headers, url_pick, title, audio
 
 
+def _serve(video, audio, headers, title, port):
+    """ffmpeg 合并音视频 → HLS 分片 → 本地 HTTP 转推(供手机/局域网 mpv)。
+
+    阻塞直到 Ctrl+C。点播是完整文件,无断流,ffmpeg `-c copy` 实时边转边播。"""
+    if not audio:
+        print("该清晰度无独立音轨(非 DASH 分轨),serve 转推需要音视频分轨。")
+        return 1
+    outdir = tempfile.mkdtemp(prefix="mpv-series-")
+    proc = subprocess.Popen(serve.ffmpeg_hls_cmd(video, audio, headers, outdir))
+    print(f"转推中:{title}")
+    print(f"手机/局域网播放:http://{serve.lan_ip()}:{port}/index.m3u8")
+    print(f"本机播放:http://127.0.0.1:{port}/index.m3u8")
+    print("Ctrl+C 结束转推。")
+    try:
+        serve.serve(outdir, port)
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        shutil.rmtree(outdir, ignore_errors=True)
+    return 0
+
+
+def _safe_name(title: str) -> str:
+    """把标题净化为安全文件名:去掉路径分隔与非法字符,空则回退。"""
+    keep = "".join(c for c in title if c not in '/\\:*?"<>|' and ord(c) >= 32).strip()
+    return keep or "download"
+
+
+def _download(video, audio, headers, title, output):
+    """ffmpeg 合并音视频、`-c copy` 无损输出单个 mp4。"""
+    outfile = output or (_safe_name(title) + ".mp4")
+    cmd = serve.ffmpeg_mp4_cmd(video, audio, headers, outfile)
+    print(f"下载中:{title} → {outfile}")
+    return subprocess.call(cmd)
+
+
 def play(url, a):
     # 取分集列表
     season = sites.get_season_info(url)
@@ -211,11 +246,13 @@ def play(url, a):
         if a.print_only:
             return 0
 
-        info = sites.parse(url, episode=a.episode)
-        if a.player == "mpv":
-            _open_mpv(url_pick, title, headers, audio)
-        else:
-            _open_iina_m3u(info["rid"], title, url_pick, headers, audio)
+        if a.serve:
+            return _serve(url_pick, audio, headers, title, a.port)
+
+        if a.download:
+            return _download(url_pick, audio, headers, title, a.output)
+
+        _open_mpv(url_pick, title, headers, audio)
 
         if not interactive:
             return 0

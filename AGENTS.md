@@ -1,29 +1,31 @@
 # play-with-mvp 开发约定
 
-面向 IINA/mpv 的**直播**流解析器 + **点播**扩展。三个包:
-- `cli.py` — 对外统一命令入口,`uv run python cli.py ...`,自动识别直播/番剧,也支持 `live` / `series` 显式类型;
+面向 IINA/mpv 的**直播**流解析器 + **点播**扩展。两个包:
 - `live` — 纯直播(虎牙/抖音/斗鱼/B站直播);
 - `series` — 点播(B站番剧/影视),**复用** live 的 common/播放/B站登录 cookie。
+入口分开:`live_cli.py`(直播)、`series_cli.py`(点播)。
 live 保持干净:不含任何点播代码。后续开发遵循以下约定。
 
 ## 环境与依赖
 
 - Python 固定 `3.14.*`(见 pyproject),用 [uv](https://github.com/astral-sh/uv) 运行。
 - **纯标准库,零第三方依赖**。不要引入新依赖——能几行标准库搞定的不装包。
-- 入口统一 `uv run python cli.py ...`;`python -m live` / `python -m series` 仅作兼容。
-- 播放器按平台选择:macOS 默认 IINA,Windows/Linux 默认 mpv;Windows 用 Scoop 安装 `mpv`。
+- 入口:`uv run python live_cli.py ...`(直播)、`uv run python series_cli.py ...`(点播);`python -m live` / `python -m series` 仅作兼容。
+- 播放器:直播按平台选择(macOS 默认 IINA,Windows/Linux 默认 mpv);点播统一 mpv(DASH 音视频分轨合并需 mpv);Windows 用 Scoop 安装 `mpv`。
 
 ## 结构
 
 ```
-cli.py          对外统一 cli 入口(自动派发直播/点播)
+live_cli.py     直播命令入口(uv run python live_cli.py)
+series_cli.py   点播命令入口(uv run python series_cli.py)
 live/           直播主包(cli 入口 / server 代理 / common 工具)
   qr.py              纯标准库 QR 生成 + 终端渲染(B 站扫码登录用)
   sites/             直播平台层:__init__.py 派发,每平台一个模块(huya/douyin/douyu/bilibili)
 series/         点播扩展(番剧/影视),复用 live.common 与 live.sites.bilibili._load_cookie
-  cli.py             direct/print + 选集
+  cli.py             direct/print + 选集 + serve/download
+  serve.py           ffmpeg 合并 DASH 音视频(HLS 转推 / mp4 下载)
   sites/bilibili.py  B 站番剧:pgc playurl → DASH
-tests/               标准库 unittest(test_play / test_live / test_series)
+tests/               标准库 unittest(test_live / test_series)
 ```
 
 ## 新增平台
@@ -40,7 +42,7 @@ tests/               标准库 unittest(test_play / test_live / test_series)
 ## 测试
 
 - 框架:标准库 `unittest`,**不触网**——网络边界(`fetch` 等)一律做成可注入参数,用假上游驱动。
-- 跑:`uv run -m unittest tests.test_play tests.test_live tests.test_series`。
+- 跑:`uv run -m unittest tests.test_live tests.test_series`。
 - 非平凡逻辑(虎牙签名、FLV 时间戳改写、各平台解析、选路)改动后补一条断言;纯函数优先用
   独立参考实现比对,别只锁魔数值。
 - **提交前必须全绿。**
@@ -58,10 +60,13 @@ tests/               标准库 unittest(test_play / test_live / test_series)
   报 400,全靠请求带 `?room=`。改这套 query 契约时 cli/server 两侧要同步,`test_roundtrips` 守着闭环。
 - 平台接口随风控变化,某平台解析失败多为接口调整,先看对应 `sites/<平台>.py` 的 `parse()`。
 - **series(点播)**:番剧是完整文件,没有断流问题,单独成包、不进 live。走 pgc `playurl`
-  (明文、无需 wbi),`fnval=4048` 取 DASH(VIP 高清 1080P+/4K/HDR,音视频分轨:stream 带 `audio` 字段,
-  播放时音轨作 `--audio-file`/`mpv_audio-file`;`fnval=1` mp4 仅 720P,作回退)。选集 `--episode N`
-  优先按正片集号(ep.title)匹配、同集号取时长最长(避开 44s 看点),`latest` 取末集。它 import
-  `live.common` 和 `live.sites.bilibili._load_cookie`(B站登录直播/番剧共用);依赖方向单向
+  (明文、无需 wbi),`fnval=4048` 取 DASH(VIP 高清 1080P+/4K/HDR,音视频分轨:stream 带 `audio` 字段;
+  `fnval=1` mp4 仅 720P,作回退)。选集 `--episode N` 优先按正片集号(ep.title)匹配、同集号取时长
+  最长(避开 44s 看点),`latest` 取末集。播放统一 mpv:DASH 分轨把音轨作 `--audio-file` 合并——
+  IINA 无法为网络流挂外置音轨(file-local 选项走 setString 会被 loadfile 重置),故点播不再用 IINA。
+  `--serve` 起本地 HLS 转推(ffmpeg `-c copy` 合并音视频),`--download` 下载合并成 mp4;两者共用
+  `serve.py` 的 ffmpeg 命令,`-headers` 是 per-input 选项,必须放在**每个 `-i` 之前**,否则音轨拉流 403。
+  它 import `live.common` 和 `live.sites.bilibili._load_cookie`(B站登录直播/番剧共用);依赖方向单向
   (series → live),别让 live 反向依赖 series。
 - **B 站登录**:`--login bilibili` 走扫码(qrcode/generate → 终端二维码 → poll 轮询 → cookie 落盘
   项目根目录 `.cookie/bilibili`;没有该文件时请重新扫码登录。

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """play-with-mvp 直播命令入口。
 
-    uv run cli <房间地址> [选项]
+    uv run python live_cli.py <房间地址> [选项]
 
 选项:
     --quality Q     清晰度显示名或码率(如 "原画" / 蓝光10M / 2000)，默认最高
@@ -19,7 +19,7 @@
     --login-refresh bilibili 刷新 B 站登录凭据(需先用新版扫码登录保存 refresh_token)
     --login-status  查看 B 站登录状态、会员类型与 cookie 剩余有效期
 
-番剧/影视点播可直接传番剧地址，或用:uv run cli series <番剧地址>
+番剧/影视点播请用:uv run python series_cli.py <番剧地址>
 """
 import argparse
 import os
@@ -175,7 +175,7 @@ def _serve_only(a):
     hint = "" if port == 8787 else f" --port {port}"   # 非默认端口才需在播放命令里带上
     print(f"本地代理已启动(端口 {port}),常驻。Ctrl+C 结束。")
     print("另开一个命令行,播放任意房间即会复用本代理(断流/转流日志都集中在这里):")
-    print(f"    uv run cli <房间地址>{hint}")
+    print(f"    uv run python live_cli.py <房间地址>{hint}")
     try:
         srv.wait()
     except KeyboardInterrupt:

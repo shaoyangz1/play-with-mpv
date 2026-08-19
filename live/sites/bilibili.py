@@ -6,8 +6,8 @@ room_init 短号转真房号 → getRoomPlayInfo 拿多档多线路 flv。
 
 直播取流无需 wbi 签名(与点播 x/player/wbi/playurl 不同,streamlink/yt-dlp/ihmily
 现行做法均明文 query),纯 urllib+json 即可。原画/4K 需登录后取流:
-- 扫码登录: `uv run cli --login bilibili`,cookie 存到本地(见 _cookie_path);或
-没有 cookie 时请重新运行 `uv run cli --login bilibili`。
+- 扫码登录: `uv run python live_cli.py --login bilibili`,cookie 存到本地(见 _cookie_path);或
+没有 cookie 时请重新运行 `uv run python live_cli.py --login bilibili`。
 """
 import os
 import json
@@ -275,7 +275,7 @@ def refresh() -> int:
     cookie = _load_cookie()
     token = _load_refresh_token()
     if not cookie or not token:
-        print("无法刷新：缺少登录凭据。请重新运行 `uv run cli --login bilibili`。")
+        print("无法刷新：缺少登录凭据。请重新运行 `uv run python live_cli.py --login bilibili`。")
         return 1
     try:
         info = _get_json(_COOKIE_INFO, cookie)
@@ -287,7 +287,7 @@ def refresh() -> int:
         refresh_csrf = _refresh_csrf(cookie, timestamp)
         csrf = _cookie_value(cookie, "bili_jct")
         if not refresh_csrf or not csrf:
-            print("刷新失败：未取得刷新令牌。请重新运行 `uv run cli --login bilibili`。")
+            print("刷新失败：未取得刷新令牌。请重新运行 `uv run python live_cli.py --login bilibili`。")
             return 1
         result, set_cookies = _post_json(
             _COOKIE_REFRESH,

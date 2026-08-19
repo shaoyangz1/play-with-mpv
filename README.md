@@ -22,26 +22,24 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 
 ## 快速开始
 
-在仓库根目录运行；在别处可加 `--directory <仓库路径>`：
+在仓库根目录运行；在别处可加 `--directory <仓库路径>`。直播用 `live_cli.py`，点播用 `series_cli.py`：
 
 ```bash
-# 虎牙(推荐:serve 模式,本地代理,自动跨断流自愈)
-uv run cli https://www.huya.com/lpl
+# 直播(推荐:serve 模式,本地代理,自动跨断流自愈)
+uv run python live_cli.py https://www.huya.com/lpl
 
 # 抖音
-uv run cli https://live.douyin.com/123456
+uv run python live_cli.py https://live.douyin.com/123456
 
 # 斗鱼
-uv run cli https://www.douyu.com/123456
+uv run python live_cli.py https://www.douyu.com/123456
 
 # 哔哩哔哩
-uv run cli https://live.bilibili.com/123456
+uv run python live_cli.py https://live.bilibili.com/123456
 
-# B 站番剧会自动识别
-uv run cli https://www.bilibili.com/bangumi/play/ss28747 --episode latest
+# B 站番剧(点播)
+uv run python series_cli.py https://www.bilibili.com/bangumi/play/ss28747 --episode latest
 ```
-
-也可用 `uv run cli live ...` 或 `uv run cli series ...` 显式指定类型，适合短链接等无法自动判断的地址。
 
 ## 五种模式(`--mode`)
 
@@ -58,15 +56,15 @@ uv run cli https://www.bilibili.com/bangumi/play/ss28747 --episode latest
 先起一个常驻代理(地址可省，日志都集中在这个进程):
 
 ```bash
-uv run cli --mode serve-only
+uv run python live_cli.py --mode serve-only
 ```
 
 再从别的命令行用 `serve` 播放不同房间——都会复用上面的代理，各自打开默认播放器，
 而断流/转流 `[seg N]` 日志统一打在常驻代理那个终端:
 
 ```bash
-uv run cli https://www.huya.com/lpl
-uv run cli https://live.douyin.com/123456
+uv run python live_cli.py https://www.huya.com/lpl
+uv run python live_cli.py https://live.douyin.com/123456
 ```
 
 请求把房间与清晰度写进 query(`?room=<完整地址>&quality=<档>`),故复用别处代理时也按本次请求解析、
@@ -98,36 +96,43 @@ url           直播间地址(如 https://live.bilibili.com/24678311),--mode ser
 - **端口探测并发**:某些启用了 TUN/过滤驱动的代理软件会让"连接被拒绝"延迟 ~2s,serve 模式并发探测端口,
   避免首次启动被拖慢;发现本项目已在跑的代理(靠 `/__ping__` 识别)则直接复用、不重复起。
 - **哔哩哔哩原画/登录**:B 站原画/4K 需登录后取流。两种方式:
-  1. **扫码登录**:`uv run cli --login bilibili` —— 终端打印二维码(纯标准库自绘),用「哔哩哔哩」
+  1. **扫码登录**:`uv run python live_cli.py --login bilibili` —— 终端打印二维码(纯标准库自绘),用「哔哩哔哩」
      手机 App 扫码确认,cookie 自动存到项目根目录 `.cookie/bilibili`(仅本人可读),之后取流自动带上；如果文件不存在,请重新扫码登录。
   2. 不读取环境变量或其他目录中的 cookie。
 
-  查看登录态与有效期:`uv run cli --login-status`。新版扫码登录还会保存刷新凭据到 `.cookie/bilibili.refresh_token`，可用
-  `uv run cli --login-refresh bilibili` 按 B 站接口刷新；已有旧 cookie 没有该文件时，需重新扫码一次才能启用刷新。
+  查看登录态与有效期:`uv run python live_cli.py --login-status`。新版扫码登录还会保存刷新凭据到 `.cookie/bilibili.refresh_token`，可用
+  `uv run python live_cli.py --login-refresh bilibili` 按 B 站接口刷新；已有旧 cookie 没有该文件时，需重新扫码一次才能启用刷新。
   (显示用户名、会员类型、cookie 剩余天数——过期时间从 SESSDATA 本地解析,登录态联网确认)。
-
-> 代码内部仍将直播与点播分别放在 `live`、`series`，对外统一通过 `cli` 命令运行。
 
 ## 番剧/影视点播(series)
 
 番剧是**点播**(完整文件、无断流问题),与直播两回事,内部单独放在 `series` 包(复用 `live` 的公共件与 B 站登录 cookie):
 
 ```bash
-uv run cli series https://www.bilibili.com/bangumi/play/ss28747              # 整季地址,默认首集
-uv run cli series https://www.bilibili.com/bangumi/play/ss28747 --episode 185 # 选第 185 集(正片集号)
-uv run cli series https://www.bilibili.com/bangumi/play/ss28747 --episode latest
-uv run cli series https://www.bilibili.com/bangumi/play/ep285395             # ep 地址精确到某集
+uv run python series_cli.py https://www.bilibili.com/bangumi/play/ss28747              # 整季地址,默认首集
+uv run python series_cli.py https://www.bilibili.com/bangumi/play/ss28747 --episode 185 # 选第 185 集(正片集号)
+uv run python series_cli.py https://www.bilibili.com/bangumi/play/ss28747 --episode latest
+uv run python series_cli.py https://www.bilibili.com/bangumi/play/ep285395             # ep 地址精确到某集
 ```
 
 - `--episode N`:**正片集号**(优先按分集标题里的集号匹配,长番混入重制版/特别篇/看点时也能对上);`latest` 为最新一集;`ep` 地址也支持 `--episode`,并会打印整季 `ss` 号(从 ep 反查 ss)。
-- 取 **DASH 流**(音视频分轨,自动把音轨作 `--audio-file` 交给播放器),大会员正片用 `uv run cli --login bilibili` 的 cookie 解锁,画质可达 **1080P高码率 / 4K / HDR**(默认最高,`--quality` 指定档位)。
-- 只有 direct(直接打开)与 `--print`(打印地址)两种;`--player iina|mpv`。
+- 取 **DASH 流**(音视频分轨),大会员正片用 `uv run python live_cli.py --login bilibili` 的 cookie 解锁,画质可达 **1080P高码率 / 4K / HDR**(默认最高,`--quality` 指定档位)。
+- 播放统一 **mpv**(DASH 音视频分轨靠 `--audio-file` 合并;IINA 无法为网络流挂外置音轨)。未指定集数时交互选择,回车默认最新。
+- **`--serve`**:本地 HLS 转推(ffmpeg `-c copy` 无损合并音视频),打印 `http://<局域网IP>:<端口>/index.m3u8` 供手机/局域网 mpv 播放,可拖动进度。
+- **`--download`**:合并下载成单个 mp4(`--output` 指定路径,默认按分集标题命名存当前目录)。
+
+```bash
+uv run python series_cli.py --serve --ep latest <番剧地址>      # 手机/局域网播放
+uv run python series_cli.py --download --quality 1080P --ep 187 <番剧地址>  # 下载合并
+```
+
+> `--serve`/`--download` 依赖 ffmpeg(`brew install ffmpeg`)。
 
 ## 项目结构
 
 ```
-cli.py          # 对外统一入口(uv run cli)
-  cli.py                 # 自动识别直播/番剧，也支持 live/series 显式子命令
+live_cli.py         # 直播命令入口(uv run python live_cli.py)
+series_cli.py       # 点播命令入口(uv run python series_cli.py)
 live/               # 直播主包(纯直播)
   __main__.py            # 兼容旧的模块运行方式
   cli.py                 # 命令行:参数解析、端口选择、启动播放器
@@ -139,9 +144,10 @@ live/               # 直播主包(纯直播)
     huya.py douyin.py douyu.py bilibili.py   # 四个直播平台解析
 series/             # 点播扩展(番剧/影视),复用 live 的公共件与 B 站登录 cookie
   __main__.py            # 兼容旧的模块运行方式
-  cli.py                 # 命令行:direct/print + 选集
+  cli.py                 # 命令行:direct/print + 选集 + serve/download
+  serve.py               # ffmpeg 合并 DASH 音视频(HLS 转推 / mp4 下载)
   sites/bilibili.py      # B 站番剧:pgc playurl → DASH 高清(视频轨 + 音轨)
-tests/                   # 标准库 unittest(test_play / test_live / test_series),零依赖、不触网
+tests/                   # 标准库 unittest(test_live / test_series),零依赖、不触网
 ```
 
 新增平台见 [CLAUDE.md](CLAUDE.md)。
@@ -151,7 +157,7 @@ tests/                   # 标准库 unittest(test_play / test_live / test_serie
 纯标准库、不触网,直接跑:
 
 ```bash
-uv run -m unittest tests.test_play tests.test_live tests.test_series
+uv run -m unittest tests.test_live tests.test_series
 ```
 
 覆盖清晰度选择、m3u、虎牙签名、gzip、serve 代理解析、各平台解析纯函数与派发,以及 series

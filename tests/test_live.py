@@ -709,7 +709,7 @@ class TestBiliCookie(unittest.TestCase):
             mock.patch("builtins.print") as printer,
         ):
             self.assertEqual(bilibili.refresh(), 1)
-        self.assertIn("重新运行 `uv run cli --login bilibili`", printer.call_args.args[0])
+        self.assertIn("重新运行 `uv run python live_cli.py --login bilibili`", printer.call_args.args[0])
 
     def test_load_cookie_missing_returns_none(self):
         with tempfile.TemporaryDirectory() as root:

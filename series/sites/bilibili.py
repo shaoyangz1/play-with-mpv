@@ -158,7 +158,7 @@ def parse(url: str, episode: int = None) -> dict:
         f"https://api.bilibili.com/pgc/player/web/playurl?{q}", _live._load_cookie()
     )
     if play.get("code") == -10403:
-        raise RuntimeError("该内容需要大会员/地区限制;请先用 `uv run cli --login bilibili` 登录会员账号")
+        raise RuntimeError("该内容需要大会员/地区限制;请先用 `uv run python live_cli.py --login bilibili` 登录会员账号")
     result = play.get("result") or {}
     info["streams"] = _streams_from_dash(result.get("dash") or {}) or _streams_from_play(result)
     return info
