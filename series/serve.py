@@ -12,6 +12,7 @@ import functools
 import os
 import shutil
 import socket
+import subprocess
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 
@@ -47,17 +48,56 @@ def _ffmpeg_inputs(video: str, audio: str | None, headers: dict) -> list[str]:
     cmd = []
     block = _headers_block(headers)
     for src in ([video, audio] if audio else [video]):
+        # B 站 CDN 偶尔会提前关闭 TLS 连接,让 ffmpeg 在 EOF/网络错误后重连。
+        cmd += ["-reconnect", "1", "-reconnect_streamed", "1",
+                "-reconnect_on_network_error", "1",
+                "-reconnect_on_http_error", "4xx,5xx",
+                "-reconnect_delay_max", "5"]
         if block:
             cmd += ["-headers", block]
         cmd += ["-i", src]
     return cmd
 
 
+def ffmpeg_download_cmd(src: str, headers: dict, outfile: str) -> list[str]:
+    """下载单条 DASH 轨道;错误检测后才允许进入合并阶段。"""
+    cmd = [ffmpeg(), "-hide_banner", "-loglevel", "warning", "-y", "-xerror"]
+    cmd += _ffmpeg_inputs(src, None, headers)
+    cmd += ["-map", "0:0", "-c", "copy", "-f", "mp4", outfile]
+    return cmd
+
+
+def ffmpeg_merge_cmd(video_file: str, audio_file: str | None, outfile: str) -> list[str]:
+    """只合并已落盘并校验过的本地轨道。"""
+    cmd = [ffmpeg(), "-hide_banner", "-loglevel", "warning", "-y",
+           "-i", video_file]
+    if audio_file:
+        cmd += ["-i", audio_file, "-map", "0:v:0", "-map", "1:a:0", "-shortest"]
+    else:
+        cmd += ["-map", "0:0"]
+    cmd += ["-c", "copy", "-movflags", "+faststart", "-f", "mp4", outfile]
+    return cmd
+
+
+def probe_complete(path: str) -> bool:
+    """让 ffmpeg 完整读取所有数据包;截断、损坏或空文件均视为失败。"""
+    if not os.path.isfile(path) or os.path.getsize(path) == 0:
+        return False
+    result = subprocess.run(
+        [ffmpeg(), "-hide_banner", "-v", "error", "-xerror", "-i", path,
+         "-map", "0:0", "-c", "copy", "-f", "null", "-"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    return result.returncode == 0
+
+
 def ffmpeg_mp4_cmd(video: str, audio: str | None, headers: dict, outfile: str) -> list[str]:
-    """合并视频+音频、`-c copy` 无损输出单个 mp4(--download)。"""
+    """兼容旧调用:直接读取远端轨道并合并;下载流程改用落盘校验路径。"""
     cmd = [ffmpeg(), "-hide_banner", "-y"]
     cmd += _ffmpeg_inputs(video, audio, headers)
-    cmd += ["-c", "copy", "-movflags", "+faststart", outfile]
+    cmd += ["-map", "0:v:0"]
+    if audio:
+        cmd += ["-map", "1:a:0", "-shortest"]
+    cmd += ["-c", "copy", "-movflags", "+faststart", "-f", "mp4", outfile]
     return cmd
 
 

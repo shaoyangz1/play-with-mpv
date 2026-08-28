@@ -204,11 +204,40 @@ def _safe_name(title: str) -> str:
 
 
 def _download(video, audio, headers, title, output):
-    """ffmpeg 合并音视频、`-c copy` 无损输出单个 mp4。"""
-    outfile = output or (_safe_name(title) + ".mp4")
-    cmd = serve.ffmpeg_mp4_cmd(video, audio, headers, outfile)
+    """分别下载 DASH 轨道并校验,最后无损合并为 mp4。
+
+    CDN 中断时整轮重试会重新解析临时 URL，避免 ffmpeg 用残缺输入仍返回成功。
+    """
+    outfile = os.path.abspath(output or (_safe_name(title) + ".mp4"))
+    parent = os.path.dirname(outfile)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmpdir = tempfile.mkdtemp(prefix="mpv-series-download-", dir=parent or None)
+    video_file = os.path.join(tmpdir, "video.m4s")
+    audio_file = os.path.join(tmpdir, "audio.m4s") if audio else None
+    part_file = outfile + ".part"
     print(f"下载中:{title} → {outfile}")
-    return subprocess.call(cmd)
+    try:
+        for label, src, dest in (("视频", video, video_file), ("音频", audio, audio_file)):
+            if not src:
+                continue
+            print(f"  下载{label}轨道…")
+            code = subprocess.call(serve.ffmpeg_download_cmd(src, headers, dest))
+            if code or not serve.probe_complete(dest):
+                print(f"{label}轨道下载不完整,本集将重新解析后重试。")
+                return 75
+        if os.path.exists(part_file):
+            os.remove(part_file)
+        code = subprocess.call(serve.ffmpeg_merge_cmd(video_file, audio_file, part_file))
+        if code or not serve.probe_complete(part_file):
+            print("合并后的文件校验失败。")
+            return 1
+        os.replace(part_file, outfile)
+        return 0
+    finally:
+        if os.path.exists(part_file):
+            os.remove(part_file)
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 def play(url, a):
@@ -250,7 +279,17 @@ def play(url, a):
             return _serve(url_pick, audio, headers, title, a.port)
 
         if a.download:
-            return _download(url_pick, audio, headers, title, a.output)
+            for attempt in range(1, 4):
+                code = _download(url_pick, audio, headers, title, a.output)
+                if code != 75:
+                    return code
+                if attempt < 3:
+                    print(f"第 {attempt} 次下载不完整,重新解析播放地址后重试…")
+                    headers, url_pick, title, audio = _resolve(url, a, total)
+                    if headers is None:
+                        return 1
+            print("连续 3 次下载不完整,请稍后重试或更换清晰度。")
+            return 1
 
         _open_mpv(url_pick, title, headers, audio)
 

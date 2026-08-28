@@ -149,6 +149,9 @@ class TestServe(unittest.TestCase):
         i0, i1 = cmd.index("-i"), cmd.index("-i", cmd.index("-i") + 1)
         self.assertEqual(cmd[i0 - 2], "-headers")   # 视频输入前有 headers
         self.assertEqual(cmd[i1 - 2], "-headers")   # 音频输入前有 headers
+        self.assertIn("-reconnect", cmd)
+        self.assertIn("-reconnect_on_network_error", cmd)
+        self.assertNotIn("-reconnect_at_eof", cmd)
         self.assertIn("https://cdn/v.m4s", cmd)
         self.assertIn("https://cdn/a.m4s", cmd)
         self.assertIn("index.m3u8", cmd[-1])
@@ -159,12 +162,42 @@ class TestServe(unittest.TestCase):
         with mock.patch.object(serve, "ffmpeg", return_value="ffmpeg"):
             cmd = serve.ffmpeg_hls_cmd("v.m4s", "a.m4s", {}, "/tmp/out")
         self.assertNotIn("-headers", cmd)
+        self.assertIn("-reconnect", cmd)
 
     def test_lan_ip_is_a_valid_ipv4(self):
         ip = serve.lan_ip()
         parts = ip.split(".")
         self.assertEqual(len(parts), 4)
         self.assertTrue(all(p.isdigit() and 0 <= int(p) <= 255 for p in parts))
+
+    def test_download_and_merge_commands_separate_remote_inputs(self):
+        with mock.patch.object(serve, "ffmpeg", return_value="ffmpeg"):
+            download = serve.ffmpeg_download_cmd(
+                "https://cdn/video.m4s", {"Referer": "https://www.bilibili.com/"}, "video.m4s")
+            merge = serve.ffmpeg_merge_cmd("video.m4s", "audio.m4s", "out.mp4.part")
+
+        self.assertIn("-xerror", download)
+        self.assertIn("-reconnect_on_http_error", download)
+        self.assertIn("-f", download)
+        self.assertEqual(download[download.index("-f") + 1], "mp4")
+        self.assertEqual(download[-1], "video.m4s")
+        self.assertNotIn("https://cdn/video.m4s", merge)
+        self.assertIn("-shortest", merge)
+        self.assertEqual(merge[merge.index("-f") + 1], "mp4")
+        self.assertEqual(merge[-1], "out.mp4.part")
+
+    def test_probe_complete_reads_packets_with_ffmpeg(self):
+        with (
+            mock.patch.object(serve, "ffmpeg", return_value="ffmpeg"),
+            mock.patch.object(serve.os.path, "isfile", return_value=True),
+            mock.patch.object(serve.os.path, "getsize", return_value=1024),
+            mock.patch.object(serve.subprocess, "run") as run,
+        ):
+            run.return_value.returncode = 0
+            self.assertTrue(serve.probe_complete("video.m4s"))
+        args = run.call_args.args[0]
+        self.assertIn("-xerror", args)
+        self.assertEqual(args[-3:], ["-f", "null", "-"])
 
     def test_mp4_cmd_single_stream_when_no_audio(self):
         # 无音轨(mp4 回退)时只取单条输入,不额外带 -i
@@ -174,6 +207,7 @@ class TestServe(unittest.TestCase):
         self.assertIn("out.mp4", cmd[-1])
         self.assertIn("+faststart", cmd)
         self.assertNotIn("-headers", cmd)
+        self.assertIn("-reconnect", cmd)
 
     def test_mp4_cmd_headers_before_each_input(self):
         with mock.patch.object(serve, "ffmpeg", return_value="ffmpeg"):
